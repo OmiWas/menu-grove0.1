@@ -1,4 +1,4 @@
-// Menu Omi Was v1.0 (GTA SA 2.10 arm64)
+// Menu Omi Was v1.1 (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
@@ -6,7 +6,7 @@
 #include <string.h>
 #include <time.h>
 
-MYMOD(com.grove.menuprueba, OmiWasMenu, 1.0, OmiWas)
+MYMOD(com.grove.menuprueba, OmiWasMenu, 1.1, OmiWas)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -67,7 +67,7 @@ static bool Cargar()
         RwImagen* im = CrearImagen(c[4], c[5], 32);
         if(!im || !ReservarPixeles(im)) { fclose(f); return false; }
         for(int fila = 0; fila < c[5]; ++fila)
-            if(fread(im->pixeles + fila * im->stride, 4, c[4], f) != (size_t)c[4]) { fclose(f); return false; }
+            if(fread(im->pixeles + (c[5] - 1 - fila) * im->stride, 4, c[4], f) != (size_t)c[4]) { fclose(f); return false; }
         int w, h, d, formato;
         FormatoRaster(im, 4, &w, &h, &d, &formato);
         void* raster = CrearRaster(w, h, d, formato);
@@ -224,5 +224,5 @@ extern "C" void OnModLoad()
     HOOK(FlowRender, render);
     HOOK(MenuUpdate, update);
     HOOK(Toque, toque);
-    logger->Info("Menu Omi Was 1.0 cargado");
+    logger->Info("Menu Omi Was 1.1 cargado");
 }
