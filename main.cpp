@@ -1,9 +1,10 @@
-// Plugin de prueba: fondo, vineta y marcos en el menu (v0.4) (GTA SA 2.10 arm64)
+// Plugin de prueba: fondo, vineta y marcos en el menu (v0.5) (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
+#include <time.h>
 
-MYMOD(com.grove.menuprueba, GroveMenuPrueba, 0.4, Grove)
+MYMOD(com.grove.menuprueba, GroveMenuPrueba, 0.5, Grove)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -110,6 +111,23 @@ static void Texto(const Pix* t, int n, float x, float y, float c, uint8_t r, uin
 
 static int tiempo = 0;
 
+static volatile int elegida = 0;       // opcion resaltada
+static volatile int tocando = -1;      // opcion donde empezo el toque
+static volatile int dedo = -1;         // dedo que estamos siguiendo
+static volatile int pendiente = -1;    // accion por ejecutar en el hilo del juego
+static volatile long ultimoDibujo = 0; // para saber si el menu esta en pantalla
+
+static void (*OnResume)(void*) = nullptr;
+static void (*OnSettings)(void*) = nullptr;
+static void (*OnExit)(void*) = nullptr;
+static uintptr_t vtablaMenu = 0;
+
+static long Milis()
+{
+    timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
+}
+
 static unsigned Azar(unsigned n)
 {
     n = (n ^ 61u) ^ (n >> 16); n *= 9u; n ^= n >> 4; n *= 0x27d4eb2du;
@@ -184,24 +202,90 @@ static void DibujarOpciones()
     TEXTO(T0, x, H * 0.015f, H / 180.0f, 232, 240, 232);
 
     float y = H * 0.205f, p = H / 135.0f;
-    Barra(x - p * 2, y + c * 3, x + c * 124, y + c * 27);
-    TEXTO(T1, x + c, y + c, c, 3, 8, 3); // sombra
-    TEXTO(T1, x, y, c, 255, 255, 255);
-    TEXTO(T2, x, y + paso * 1, c, 210, 225, 210);
-    TEXTO(T3, x, y + paso * 2, c, 210, 225, 210);
-    TEXTO(T4, x, y + paso * 3, c, 210, 225, 210);
-    TEXTO(T5, x, y + paso * 4, c, 210, 225, 210);
-    TEXTO(T6, x, y + paso * 5, c, 210, 225, 210);
+    float yb = y + paso * elegida;
+    Barra(x - p * 2, yb + c * 3, x + c * 124, yb + c * 27);
+    const Pix* textos[6] = { T1, T2, T3, T4, T5, T6 };
+    int largos[6];
+    largos[0] = sizeof(T1) / sizeof(Pix); largos[1] = sizeof(T2) / sizeof(Pix);
+    largos[2] = sizeof(T3) / sizeof(Pix); largos[3] = sizeof(T4) / sizeof(Pix);
+    largos[4] = sizeof(T5) / sizeof(Pix); largos[5] = sizeof(T6) / sizeof(Pix);
+    for(int i = 0; i < 6; ++i)
+    {
+        float ty = y + paso * i;
+        if(i == elegida)
+        {
+            Texto(textos[i], largos[i], x + c, ty + c, c, 3, 8, 3); // sombra
+            Texto(textos[i], largos[i], x, ty, c, 255, 255, 255);
+        }
+        else Texto(textos[i], largos[i], x, ty, c, 210, 225, 210);
+    }
+}
+
+// Que opcion hay bajo el dedo (-1 si ninguna)
+static int OpcionEn(int tx, int ty)
+{
+    float H = (float)pantalla->alto;
+    float x = H * 0.14f, c = H / 340.0f, paso = H * 0.076f, y = H * 0.205f;
+    if(tx < x - H * 0.03f || tx > x + c * 140) return -1;
+    float rel = ty - (y + c * 3);
+    if(rel < 0) return -1;
+    int i = (int)(rel / paso);
+    return i < 6 ? i : -1;
+}
+
+static bool EsMenuPrincipal(void* self)
+{
+    return *(uintptr_t*)self == vtablaMenu + 16;
 }
 
 DECL_HOOKv(FlowRender, void* self, int flags)
 {
     FlowRender(self, flags); // primero el menu original
+    if(!EsMenuPrincipal(self)) return;
 
+    ultimoDibujo = Milis();
     DibujarFondo();
     ++tiempo;
     DibujarOpciones();
     VHS();
+}
+
+// Las acciones se ejecutan aqui, en el hilo del juego
+DECL_HOOKv(MenuUpdate, void* self, float dt)
+{
+    MenuUpdate(self, dt);
+
+    int accion = pendiente;
+    if(accion < 0) return;
+    pendiente = -1;
+
+    if(accion == 0) OnResume(self);
+    else if(accion == 4) OnSettings(self);
+    else if(accion == 5) OnExit(self);
+    // 1 Mapa, 2 Guardar y 3 Estadisticas: todavia sin conectar
+}
+
+// tipo: 1 = soltar, 2 = tocar, 3 = mover
+DECL_HOOKv(Toque, int tipo, int id, int x, int y)
+{
+    if(tipo == 2 && Milis() - ultimoDibujo < 200 && y < pantalla->alto * 0.70f)
+    {
+        dedo = id;
+        tocando = OpcionEn(x, y);
+        if(tocando >= 0) elegida = tocando;
+        return; // la zona tapada ya no llega al menu original
+    }
+    if(id == dedo)
+    {
+        if(tipo == 1)
+        {
+            if(tocando >= 0 && OpcionEn(x, y) == tocando) pendiente = tocando;
+            dedo = -1;
+            tocando = -1;
+        }
+        return;
+    }
+    Toque(tipo, id, x, y);
 }
 
 extern "C" void OnModLoad()
@@ -216,6 +300,17 @@ extern "C" void OnModLoad()
     uintptr_t render = aml->GetSym(juego, "_ZN10FlowScreen6RenderEi");
     if(!DrawRect || !render || !pantalla) { logger->Error("Faltan funciones"); return; }
 
+    OnResume = (void (*)(void*))aml->GetSym(juego, "_ZN14MainMenuScreen8OnResumeEv");
+    OnSettings = (void (*)(void*))aml->GetSym(juego, "_ZN14MainMenuScreen10OnSettingsEv");
+    OnExit = (void (*)(void*))aml->GetSym(juego, "_ZN14MainMenuScreen6OnExitEv");
+    vtablaMenu = aml->GetSym(juego, "_ZTV14MainMenuScreen");
+    uintptr_t update = aml->GetSym(juego, "_ZN14MainMenuScreen6UpdateEf");
+    uintptr_t toque = aml->GetSym(juego, "_Z14AND_TouchEventiiii");
+    if(!OnResume || !OnSettings || !OnExit || !vtablaMenu || !update || !toque)
+    { logger->Error("Faltan funciones del tacto"); return; }
+
     HOOK(FlowRender, render);
-    logger->Info("Menu Grove 0.4 cargado");
+    HOOK(MenuUpdate, update);
+    HOOK(Toque, toque);
+    logger->Info("Menu Grove 0.5 cargado");
 }
