@@ -1,12 +1,16 @@
-// Menu Omi Was v1.1 (GTA SA 2.10 arm64)
+// Menu Omi Was v1.2 (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <dlfcn.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <SLES/OpenSLES.h>
 
-MYMOD(com.grove.menuprueba, OmiWasMenu, 1.1, OmiWas)
+MYMOD(com.grove.menuprueba, OmiWasMenu, 1.2, OmiWas)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -47,6 +51,68 @@ static long Milis()
 {
     timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
     return (long)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
+}
+
+// ---- Musica del menu (OpenSL ES, incluido en Android) ----
+static SLPlayItf reproductor = nullptr;
+
+static bool CrearMusica()
+{
+    const char* rutas[] = {
+        "/storage/emulated/0/Android_unprotected/data/com.rockstargames.gtasa/files/menu_musica.m4a",
+        "/storage/emulated/0/Android/data/com.rockstargames.gtasa/files/menu_musica.m4a" };
+    const char* ruta = access(rutas[0], R_OK) == 0 ? rutas[0] : rutas[1];
+    if(access(ruta, R_OK) != 0) { logger->Error("No encuentro files/menu_musica.m4a"); return false; }
+    static char uri[256];
+    snprintf(uri, sizeof(uri), "file://%s", ruta);
+
+    void* lib = dlopen("libOpenSLES.so", RTLD_NOW);
+    if(!lib) return false;
+    typedef SLresult (*Crear)(SLObjectItf*, SLuint32, const SLEngineOption*, SLuint32, const SLInterfaceID*, const SLboolean*);
+    Crear crear = (Crear)dlsym(lib, "slCreateEngine");
+    SLInterfaceID* idMotor = (SLInterfaceID*)dlsym(lib, "SL_IID_ENGINE");
+    SLInterfaceID* idPlay = (SLInterfaceID*)dlsym(lib, "SL_IID_PLAY");
+    SLInterfaceID* idSeek = (SLInterfaceID*)dlsym(lib, "SL_IID_SEEK");
+    if(!crear || !idMotor || !idPlay || !idSeek) return false;
+
+    SLObjectItf motor, mezcla, jugador;
+    SLEngineItf m;
+    if(crear(&motor, 0, nullptr, 0, nullptr, nullptr) != SL_RESULT_SUCCESS) return false;
+    if((*motor)->Realize(motor, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS) return false;
+    (*motor)->GetInterface(motor, *idMotor, &m);
+    if((*m)->CreateOutputMix(m, &mezcla, 0, nullptr, nullptr) != SL_RESULT_SUCCESS) return false;
+    (*mezcla)->Realize(mezcla, SL_BOOLEAN_FALSE);
+
+    SLDataLocator_URI origen = { SL_DATALOCATOR_URI, (SLchar*)uri };
+    SLDataFormat_MIME formato = { SL_DATAFORMAT_MIME, nullptr, SL_CONTAINERTYPE_UNSPECIFIED };
+    SLDataSource fuente = { &origen, &formato };
+    SLDataLocator_OutputMix salida = { SL_DATALOCATOR_OUTPUTMIX, mezcla };
+    SLDataSink destino = { &salida, nullptr };
+    const SLInterfaceID ids[] = { *idSeek };
+    const SLboolean req[] = { SL_BOOLEAN_TRUE };
+    if((*m)->CreateAudioPlayer(m, &jugador, &fuente, &destino, 1, ids, req) != SL_RESULT_SUCCESS) return false;
+    if((*jugador)->Realize(jugador, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS) return false;
+    SLSeekItf bucle;
+    (*jugador)->GetInterface(jugador, *idSeek, &bucle);
+    (*bucle)->SetLoop(bucle, SL_BOOLEAN_TRUE, 0, SL_TIME_UNKNOWN);
+    (*jugador)->GetInterface(jugador, *idPlay, &reproductor);
+    return true;
+}
+
+// Suena mientras el menu se dibuja y se pausa al salir
+static void* Vigilante(void*)
+{
+    bool sonando = false, listo = false, fallo = false;
+    for(;;)
+    {
+        usleep(150000);
+        bool enMenu = ultimoDibujo != 0 && Milis() - ultimoDibujo < 400;
+        if(enMenu && !listo && !fallo) { listo = CrearMusica(); fallo = !listo; }
+        if(!listo || enMenu == sonando) continue;
+        sonando = enMenu;
+        (*reproductor)->SetPlayState(reproductor, sonando ? SL_PLAYSTATE_PLAYING : SL_PLAYSTATE_PAUSED);
+    }
+    return nullptr;
 }
 
 static bool Cargar()
@@ -224,5 +290,7 @@ extern "C" void OnModLoad()
     HOOK(FlowRender, render);
     HOOK(MenuUpdate, update);
     HOOK(Toque, toque);
-    logger->Info("Menu Omi Was 1.1 cargado");
+    pthread_t hilo;
+    pthread_create(&hilo, nullptr, Vigilante, nullptr);
+    logger->Info("Menu Omi Was 1.2 cargado");
 }
