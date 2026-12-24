@@ -1,10 +1,10 @@
-// Plugin de prueba: fondo, vineta y marcos en el menu (v0.5) (GTA SA 2.10 arm64)
+// Plugin de prueba: fondo, vineta y marcos en el menu (v0.6) (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
 #include <time.h>
 
-MYMOD(com.grove.menuprueba, GroveMenuPrueba, 0.5, Grove)
+MYMOD(com.grove.menuprueba, GroveMenuPrueba, 0.6, Grove)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -72,11 +72,11 @@ struct Pix { uint8_t x, y, w, h; };
 static const Pix T0[] = { // Pausa
 {3,7,6,1},{12,7,4,1},{6,8,5,1},{13,8,3,1},{2,8,1,2},{1,10,3,1},{14,9,3,2},{44,10,1,1},{2,11,3,1},{7,9,3,3},{22,11,6,1},{30,11,3,1},{43,11,5,1},{52,11,6,1},{3,12,2,1},{14,11,1,2},{25,12,3,1},{45,12,2,1},{55,12,3,1},{3,13,1,1},{13,13,3,1},{21,12,2,2},{41,12,3,2},{51,12,2,2},{2,14,1,1},{8,12,2,3},{41,14,7,1},{7,15,3,1},{14,14,3,2},{42,15,1,1},{5,16,5,1},{15,16,2,1},{20,14,3,3},{26,13,2,4},{31,12,2,5},{36,11,2,6},{50,14,3,3},{56,13,2,4},{4,17,9,1},{15,17,1,1},{20,17,4,1},{25,17,4,1},{30,17,4,1},{35,17,4,1},{41,17,4,1},{46,15,2,3},{50,17,4,1},{55,17,4,1},{8,18,7,1},{21,18,3,1},{26,18,2,1},{31,18,4,1},{36,18,3,1},{40,18,1,1},{42,18,5,1},{51,18,3,1},{56,18,2,1},{8,19,2,1},{44,19,1,1},{7,20,3,2},{7,22,2,1},
 };
-static const Pix T1[] = { // Continuar
-{9,7,3,1},{6,8,3,1},{10,8,3,1},{40,8,2,1},{46,7,2,2},{4,9,2,1},{7,9,2,1},{11,9,2,1},{20,10,1,1},{3,10,2,2},{18,11,5,1},{30,11,4,1},{39,9,3,3},{45,11,3,1},{55,11,4,1},{63,11,3,1},{75,11,6,1},{84,11,3,1},{88,11,2,1},{7,10,3,3},{20,12,3,1},{26,11,3,2},{31,12,3,1},{38,12,5,1},{51,11,3,2},{56,12,3,1},{78,12,3,1},{85,12,5,1},{7,13,2,1},{74,12,2,2},{2,12,3,3},{6,14,1,1},{39,13,2,2},{3,15,3,2},{16,12,2,5},{27,13,2,4},{32,13,2,4},{39,15,3,2},{46,12,2,5},{52,13,2,4},{57,13,2,4},{64,12,2,5},{69,11,2,6},{73,14,3,3},{79,13,2,4},{85,13,2,4},{4,17,4,1},{13,17,1,1},{16,17,4,1},{21,13,2,5},{27,17,3,1},{39,17,5,1},{46,17,3,1},{52,17,3,1},{63,17,4,1},{68,17,4,1},{73,17,4,1},{78,17,4,1},{85,17,5,1},{5,18,7,1},{17,18,4,1},{27,18,2,1},{32,17,3,2},{40,18,3,1},{46,18,2,1},{52,18,2,1},{57,17,3,2},{64,18,4,1},{69,18,3,1},{74,18,3,1},{79,18,2,1},{86,18,3,1},{8,19,3,1},{18,19,1,1},
+static const Pix T1[] = { // Partidas
+{3,7,6,1},{12,7,4,1},{6,8,5,1},{13,8,3,1},{41,8,2,1},{47,7,2,2},{52,8,5,1},{2,8,1,2},{55,9,4,1},{1,10,3,1},{14,9,3,2},{56,10,4,1},{76,10,1,1},{2,11,3,1},{7,9,3,3},{22,11,6,1},{30,11,3,1},{34,11,2,1},{40,9,3,3},{46,11,3,1},{54,11,1,1},{64,11,6,1},{75,11,5,1},{3,12,2,1},{14,11,1,2},{25,12,3,1},{31,12,5,1},{39,12,5,1},{67,12,3,1},{77,12,2,1},{3,13,1,1},{13,13,3,1},{21,12,2,2},{63,12,2,2},{73,12,3,2},{2,14,1,1},{8,12,2,3},{40,13,2,2},{53,12,2,3},{73,14,7,1},{7,15,3,1},{14,14,3,2},{74,15,1,1},{5,16,5,1},{15,16,2,1},{20,14,3,3},{26,13,2,4},{31,13,2,4},{40,15,3,2},{47,12,2,5},{52,15,3,2},{58,11,2,6},{62,14,3,3},{68,13,2,4},{4,17,9,1},{15,17,1,1},{20,17,4,1},{25,17,4,1},{31,17,5,1},{40,17,5,1},{47,17,3,1},{53,17,6,1},{62,17,4,1},{67,17,4,1},{73,17,4,1},{78,15,2,3},{8,18,7,1},{21,18,3,1},{26,18,2,1},{32,18,3,1},{41,18,3,1},{47,18,2,1},{54,18,3,1},{63,18,3,1},{68,18,2,1},{72,18,1,1},{74,18,5,1},{8,19,2,1},{76,19,1,1},{7,20,3,2},{7,22,2,1},
 };
-static const Pix T2[] = { // Mapa
-{4,7,5,1},{12,7,2,1},{17,7,4,1},{2,8,1,1},{6,8,11,1},{19,8,3,1},{7,9,3,1},{13,9,3,1},{19,9,4,1},{2,9,2,2},{20,10,1,1},{36,10,1,1},{40,10,1,1},{2,11,3,1},{19,11,2,1},{26,11,6,1},{35,11,3,1},{39,11,4,1},{48,11,6,1},{3,12,2,1},{29,12,3,1},{36,12,3,1},{40,12,3,1},{51,12,3,1},{3,13,1,1},{18,12,2,2},{25,12,2,2},{47,12,2,2},{8,10,2,5},{14,10,2,5},{8,15,1,1},{14,15,1,1},{7,16,2,1},{13,16,2,1},{18,14,3,3},{24,14,3,3},{30,13,2,4},{36,13,2,4},{41,13,2,4},{46,14,3,3},{52,13,2,4},{3,17,3,1},{7,17,1,1},{10,17,4,1},{18,17,5,1},{24,17,4,1},{29,17,4,1},{36,17,7,1},{46,17,4,1},{51,17,4,1},{2,18,4,1},{9,18,4,1},{19,18,3,1},{25,18,3,1},{30,18,2,1},{34,18,7,1},{47,18,3,1},{52,18,2,1},{36,19,2,3},{36,22,1,1},
+static const Pix T2[] = { // Misiones
+{4,7,5,1},{12,7,2,1},{17,7,4,1},{2,8,1,1},{6,8,11,1},{19,8,3,1},{25,7,2,2},{41,7,2,2},{7,9,3,1},{13,9,3,1},{19,9,4,1},{2,9,2,2},{20,10,1,1},{33,10,1,1},{51,10,1,1},{80,10,1,1},{2,11,3,1},{19,11,2,1},{24,11,3,1},{32,11,5,1},{40,11,3,1},{49,11,5,1},{61,11,4,1},{70,11,3,1},{79,11,5,1},{3,12,2,1},{34,12,2,1},{51,12,3,1},{57,11,3,2},{62,12,3,1},{72,12,2,1},{81,12,2,1},{3,13,1,1},{18,12,2,2},{30,12,3,2},{69,12,2,2},{72,13,1,1},{77,12,3,2},{8,10,2,5},{14,10,2,5},{30,14,7,1},{68,14,4,1},{77,14,7,1},{8,15,1,1},{14,15,1,1},{31,15,1,1},{78,15,1,1},{7,16,2,1},{13,16,2,1},{18,14,3,3},{25,12,2,5},{41,12,2,5},{47,12,2,5},{58,13,2,4},{63,13,2,4},{68,15,3,2},{3,17,3,1},{7,17,1,1},{10,17,4,1},{18,17,5,1},{25,17,3,1},{30,17,4,1},{35,15,2,3},{41,17,3,1},{47,17,4,1},{52,13,2,5},{58,17,3,1},{69,17,3,1},{73,17,1,1},{77,17,4,1},{82,15,2,3},{2,18,4,1},{9,18,4,1},{19,18,3,1},{25,18,2,1},{29,18,1,1},{31,18,5,1},{41,18,2,1},{48,18,4,1},{58,18,2,1},{63,17,3,2},{70,18,3,1},{76,18,1,1},{78,18,5,1},{33,19,1,1},{49,19,1,1},{80,19,1,1},
 };
 static const Pix T3[] = { // Guardar
 {9,7,1,1},{11,7,2,1},{6,8,3,1},{11,8,4,1},{48,8,5,1},{4,9,1,1},{12,9,2,1},{51,9,4,1},{7,9,2,2},{11,10,2,1},{52,10,4,1},{3,10,2,2},{7,11,8,1},{19,11,3,1},{31,11,6,1},{40,11,3,1},{44,11,2,1},{50,11,1,1},{61,11,6,1},{70,11,3,1},{74,11,2,1},{7,12,3,1},{12,12,4,1},{34,12,3,1},{41,12,5,1},{64,12,3,1},{71,12,5,1},{7,13,2,1},{13,13,3,1},{30,12,2,2},{60,12,2,2},{2,12,3,3},{7,14,1,1},{49,12,2,3},{3,15,3,1},{14,14,2,2},{3,16,4,1},{13,16,2,1},{20,12,2,5},{25,11,2,6},{29,14,3,3},{35,13,2,4},{41,13,2,4},{48,15,3,2},{54,11,2,6},{59,14,3,3},{65,13,2,4},{71,13,2,4},{4,17,4,1},{13,17,1,1},{19,17,4,1},{24,17,4,1},{29,17,4,1},{34,17,4,1},{41,17,5,1},{49,17,6,1},{59,17,4,1},{64,17,4,1},{71,17,5,1},{5,18,7,1},{20,18,4,1},{25,18,3,1},{30,18,3,1},{35,18,2,1},{42,18,3,1},{50,18,3,1},{60,18,3,1},{65,18,2,1},{72,18,3,1},{8,19,2,1},
@@ -117,6 +117,15 @@ static volatile int dedo = -1;         // dedo que estamos siguiendo
 static volatile int pendiente = -1;    // accion por ejecutar en el hilo del juego
 static volatile long ultimoDibujo = 0; // para saber si el menu esta en pantalla
 
+static volatile bool arrastrando = false;
+static volatile int ultimoY = 0, inicioY = 0;
+static volatile bool sonar = false;    // sonido pendiente de reproducir
+
+static void* motorAudio = nullptr;
+static void (*Sonido)(void*, int, float, float) = nullptr;
+static void (*OnStartGame)(void*) = nullptr;
+static void (*OnBriefs)(void*) = nullptr;
+static void (*OnStats)(void*) = nullptr;
 static void (*OnResume)(void*) = nullptr;
 static void (*OnSettings)(void*) = nullptr;
 static void (*OnExit)(void*) = nullptr;
@@ -255,14 +264,29 @@ DECL_HOOKv(MenuUpdate, void* self, float dt)
 {
     MenuUpdate(self, dt);
 
+    if(sonar) { sonar = false; Sonido(motorAudio, 4, 0.0f, 1.0f); } // 4 = resaltar
+
     int accion = pendiente;
     if(accion < 0) return;
     pendiente = -1;
+    Sonido(motorAudio, 1, 0.0f, 1.0f); // 1 = seleccionar
 
-    if(accion == 0) OnResume(self);
-    else if(accion == 4) OnSettings(self);
-    else if(accion == 5) OnExit(self);
-    // 1 Mapa, 2 Guardar y 3 Estadisticas: todavia sin conectar
+    switch(accion)
+    {
+        case 0: OnResume(self); break;
+        case 1: OnStartGame(self); break;
+        case 2: OnBriefs(self); break;
+        case 3: OnStats(self); break;
+        case 4: OnSettings(self); break;
+        case 5: OnExit(self); break;
+    }
+}
+
+static void Elegir(int i)
+{
+    if(i < 0 || i > 5 || i == elegida) return;
+    elegida = i;
+    sonar = true;
 }
 
 // tipo: 1 = soltar, 2 = tocar, 3 = mover
@@ -271,15 +295,26 @@ DECL_HOOKv(Toque, int tipo, int id, int x, int y)
     if(tipo == 2 && Milis() - ultimoDibujo < 200 && y < pantalla->alto * 0.70f)
     {
         dedo = id;
+        arrastrando = false;
+        inicioY = ultimoY = y;
         tocando = OpcionEn(x, y);
-        if(tocando >= 0) elegida = tocando;
+        if(tocando >= 0) Elegir(tocando);
         return; // la zona tapada ya no llega al menu original
     }
     if(id == dedo)
     {
-        if(tipo == 1)
+        int paso = (int)(pantalla->alto * 0.076f);
+        if(tipo == 3)
         {
-            if(tocando >= 0 && OpcionEn(x, y) == tocando) pendiente = tocando;
+            if(y - inicioY > paso / 2 || inicioY - y > paso / 2) arrastrando = true;
+            // deslizar: un boton por cada tramo recorrido
+            while(y - ultimoY >= paso) { Elegir(elegida + 1); ultimoY = ultimoY + paso; }
+            while(ultimoY - y >= paso) { Elegir(elegida - 1); ultimoY = ultimoY - paso; }
+        }
+        else if(tipo == 1)
+        {
+            // solo un toque corto activa el boton; deslizar no
+            if(!arrastrando && tocando >= 0 && OpcionEn(x, y) == tocando) pendiente = tocando;
             dedo = -1;
             tocando = -1;
         }
@@ -300,6 +335,13 @@ extern "C" void OnModLoad()
     uintptr_t render = aml->GetSym(juego, "_ZN10FlowScreen6RenderEi");
     if(!DrawRect || !render || !pantalla) { logger->Error("Faltan funciones"); return; }
 
+    motorAudio = (void*)aml->GetSym(juego, "AudioEngine");
+    Sonido = (void (*)(void*, int, float, float))aml->GetSym(juego, "_ZN12CAudioEngine24ReportFrontendAudioEventEiff");
+    OnStartGame = (void (*)(void*))aml->GetSym(juego, "_ZN14MainMenuScreen11OnStartGameEv");
+    OnBriefs = (void (*)(void*))aml->GetSym(juego, "_ZN10FlowScreen8OnBriefsEv");
+    OnStats = (void (*)(void*))aml->GetSym(juego, "_ZN10FlowScreen7OnStatsEv");
+    if(!motorAudio || !Sonido || !OnStartGame || !OnBriefs || !OnStats)
+    { logger->Error("Faltan funciones nuevas"); return; }
     OnResume = (void (*)(void*))aml->GetSym(juego, "_ZN14MainMenuScreen8OnResumeEv");
     OnSettings = (void (*)(void*))aml->GetSym(juego, "_ZN14MainMenuScreen10OnSettingsEv");
     OnExit = (void (*)(void*))aml->GetSym(juego, "_ZN14MainMenuScreen6OnExitEv");
@@ -312,5 +354,5 @@ extern "C" void OnModLoad()
     HOOK(FlowRender, render);
     HOOK(MenuUpdate, update);
     HOOK(Toque, toque);
-    logger->Info("Menu Grove 0.5 cargado");
+    logger->Info("Menu Grove 0.6 cargado");
 }
