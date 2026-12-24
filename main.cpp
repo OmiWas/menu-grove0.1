@@ -1,10 +1,10 @@
-// Plugin de prueba: fondo, vineta y marcos en el menu (v0.6) (GTA SA 2.10 arm64)
+// Plugin de prueba: fondo, vineta y marcos en el menu (v0.8) (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
 #include <time.h>
 
-MYMOD(com.grove.menuprueba, GroveMenuPrueba, 0.6, Grove)
+MYMOD(com.grove.menuprueba, GroveMenuPrueba, 0.8, Grove)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -36,7 +36,7 @@ static void Esquina(float x, float y, float dx, float dy, float p)
 static void DibujarFondo()
 {
     float W = (float)pantalla->ancho, H = (float)pantalla->alto;
-    float fin = H * 0.70f; // abajo quedan visibles los botones originales
+    float fin = H; // pantalla completa
     float p = H / 135.0f;
 
     Caja(0, 0, W, fin, 8, 22, 11, 255);
@@ -143,31 +143,29 @@ static unsigned Azar(unsigned n)
     return n ^ (n >> 15);
 }
 
-// Barra con degradado, dientes de sierra, brillo y pulso
+// Barra plana con dientes de sierra y un poco de glitch
 static void Barra(float x1, float y1, float x2, float y2)
 {
     const int N = 24;
     float h = (y2 - y1) / N, diente = (y2 - y1) * 0.22f;
-    int fase = tiempo % 60;
-    int pulso = fase < 30 ? fase : 60 - fase; // 0..30
+    bool falla = tiempo % 75 < 5; // glitch corto de vez en cuando
     for(int i = 0; i < N; ++i)
     {
-        float k = (i % 8) / 7.0f;      // 3 dientes
+        float k = (i % 8) / 7.0f;
         float ya = y1 + i * h, yb = ya + h;
-        float fin = x2 + k * diente, ini = x1 - k * diente * 0.5f;
-        float luz = 1.0f - (float)i / N; // arriba claro, abajo oscuro
-        Caja(ini + h * 3, ya + h * 3, fin + h * 3, yb + h * 3, 0, 0, 0, 120); // sombra
-        Caja(ini, ya, fin, yb,
-             (uint8_t)(30 + 60 * luz), (uint8_t)(120 + 90 * luz + pulso), (uint8_t)(35 + 50 * luz), 255);
-    }
-    Caja(x1, y1, x2, y1 + h, 190, 255, 180, 255); // filo superior
-
-    // destello que recorre la barra
-    float bx = x1 + (tiempo % 110) / 110.0f * (x2 - x1) * 1.5f;
-    for(int i = 0; i < N; ++i)
-    {
-        float ax = bx - i * h * 0.6f, ancho = h * 5;
-        if(ax > x1 && ax + ancho < x2) Caja(ax, y1 + i * h, ax + ancho, y1 + (i + 1) * h, 220, 255, 210, 70);
+        float mover = 0;
+        if(falla)
+        {
+            unsigned a = Azar((tiempo / 2) * 53u + i / 4);
+            if(a % 3 == 0) mover = ((int)(a % 9) - 4) * h * 0.8f;
+        }
+        float ini = x1 - k * diente * 0.5f + mover, fin = x2 + k * diente + mover;
+        if(mover != 0)
+        {
+            Caja(ini - h * 2, ya, fin - h * 2, yb, 255, 30, 80, 110);
+            Caja(ini + h * 2, ya, fin + h * 2, yb, 30, 200, 255, 110);
+        }
+        Caja(ini, ya, fin, yb, 74, 190, 70, 255);
     }
 }
 
@@ -175,7 +173,7 @@ static void Barra(float x1, float y1, float x2, float y2)
 static void VHS()
 {
     float W = (float)pantalla->ancho, H = (float)pantalla->alto;
-    float fin = H * 0.70f, p = H / 270.0f;
+    float fin = H, p = H / 270.0f;
 
     // grano
     for(int i = 0; i < 260; ++i)
@@ -206,11 +204,11 @@ static void VHS()
 static void DibujarOpciones()
 {
     float H = (float)pantalla->alto;
-    float x = H * 0.14f, c = H / 340.0f, paso = H * 0.076f;
+    float x = H * 0.14f, c = H / 250.0f, paso = H * 0.1f;
 
-    TEXTO(T0, x, H * 0.015f, H / 180.0f, 232, 240, 232);
+    TEXTO(T0, x, H * 0.03f, H / 150.0f, 232, 240, 232);
 
-    float y = H * 0.205f, p = H / 135.0f;
+    float y = H * 0.24f, p = H / 135.0f;
     float yb = y + paso * elegida;
     Barra(x - p * 2, yb + c * 3, x + c * 124, yb + c * 27);
     const Pix* textos[6] = { T1, T2, T3, T4, T5, T6 };
@@ -234,7 +232,7 @@ static void DibujarOpciones()
 static int OpcionEn(int tx, int ty)
 {
     float H = (float)pantalla->alto;
-    float x = H * 0.14f, c = H / 340.0f, paso = H * 0.076f, y = H * 0.205f;
+    float x = H * 0.14f, c = H / 250.0f, paso = H * 0.1f, y = H * 0.24f;
     if(tx < x - H * 0.03f || tx > x + c * 140) return -1;
     float rel = ty - (y + c * 3);
     if(rel < 0) return -1;
@@ -292,18 +290,18 @@ static void Elegir(int i)
 // tipo: 1 = soltar, 2 = tocar, 3 = mover
 DECL_HOOKv(Toque, int tipo, int id, int x, int y)
 {
-    if(tipo == 2 && Milis() - ultimoDibujo < 200 && y < pantalla->alto * 0.70f)
+    if(tipo == 2 && Milis() - ultimoDibujo < 200)
     {
         dedo = id;
         arrastrando = false;
         inicioY = ultimoY = y;
         tocando = OpcionEn(x, y);
         if(tocando >= 0) Elegir(tocando);
-        return; // la zona tapada ya no llega al menu original
+        return; // el toque ya no llega al menu original
     }
     if(id == dedo)
     {
-        int paso = (int)(pantalla->alto * 0.076f);
+        int paso = (int)(pantalla->alto * 0.1f);
         if(tipo == 3)
         {
             if(y - inicioY > paso / 2 || inicioY - y > paso / 2) arrastrando = true;
@@ -354,5 +352,5 @@ extern "C" void OnModLoad()
     HOOK(FlowRender, render);
     HOOK(MenuUpdate, update);
     HOOK(Toque, toque);
-    logger->Info("Menu Grove 0.6 cargado");
+    logger->Info("Menu Grove 0.8 cargado");
 }
