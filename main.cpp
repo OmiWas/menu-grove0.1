@@ -1,9 +1,9 @@
-// Plugin de prueba: fondo, vineta y marcos en el menu (v0.3) (GTA SA 2.10 arm64)
+// Plugin de prueba: fondo, vineta y marcos en el menu (v0.4) (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
 
-MYMOD(com.grove.menuprueba, GroveMenuPrueba, 0.3, Grove)
+MYMOD(com.grove.menuprueba, GroveMenuPrueba, 0.4, Grove)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -92,6 +92,14 @@ static const Pix T6[] = { // Salir
 
 static void Texto(const Pix* t, int n, float x, float y, float c, uint8_t r, uint8_t g, uint8_t b)
 {
+    if(r > 100) // separacion de color tipo VHS
+        for(int i = 0; i < n; ++i)
+        {
+            float ax = x + t[i].x * c, ay = y + t[i].y * c;
+            float bx = ax + t[i].w * c, by = ay + t[i].h * c, d = c * 0.6f;
+            Caja(ax - d, ay, bx - d, by, 255, 30, 80, 90);
+            Caja(ax + d, ay, bx + d, by, 30, 200, 255, 90);
+        }
     for(int i = 0; i < n; ++i)
     {
         float ax = x + t[i].x * c, ay = y + t[i].y * c;
@@ -100,6 +108,74 @@ static void Texto(const Pix* t, int n, float x, float y, float c, uint8_t r, uin
 }
 #define TEXTO(t, x, y, c, r, g, b) Texto(t, sizeof(t) / sizeof(Pix), x, y, c, r, g, b)
 
+static int tiempo = 0;
+
+static unsigned Azar(unsigned n)
+{
+    n = (n ^ 61u) ^ (n >> 16); n *= 9u; n ^= n >> 4; n *= 0x27d4eb2du;
+    return n ^ (n >> 15);
+}
+
+// Barra con degradado, dientes de sierra, brillo y pulso
+static void Barra(float x1, float y1, float x2, float y2)
+{
+    const int N = 24;
+    float h = (y2 - y1) / N, diente = (y2 - y1) * 0.22f;
+    int fase = tiempo % 60;
+    int pulso = fase < 30 ? fase : 60 - fase; // 0..30
+    for(int i = 0; i < N; ++i)
+    {
+        float k = (i % 8) / 7.0f;      // 3 dientes
+        float ya = y1 + i * h, yb = ya + h;
+        float fin = x2 + k * diente, ini = x1 - k * diente * 0.5f;
+        float luz = 1.0f - (float)i / N; // arriba claro, abajo oscuro
+        Caja(ini + h * 3, ya + h * 3, fin + h * 3, yb + h * 3, 0, 0, 0, 120); // sombra
+        Caja(ini, ya, fin, yb,
+             (uint8_t)(30 + 60 * luz), (uint8_t)(120 + 90 * luz + pulso), (uint8_t)(35 + 50 * luz), 255);
+    }
+    Caja(x1, y1, x2, y1 + h, 190, 255, 180, 255); // filo superior
+
+    // destello que recorre la barra
+    float bx = x1 + (tiempo % 110) / 110.0f * (x2 - x1) * 1.5f;
+    for(int i = 0; i < N; ++i)
+    {
+        float ax = bx - i * h * 0.6f, ancho = h * 5;
+        if(ax > x1 && ax + ancho < x2) Caja(ax, y1 + i * h, ax + ancho, y1 + (i + 1) * h, 220, 255, 210, 70);
+    }
+}
+
+// Efecto VHS animado sobre todo el menu
+static void VHS()
+{
+    float W = (float)pantalla->ancho, H = (float)pantalla->alto;
+    float fin = H * 0.70f, p = H / 270.0f;
+
+    // grano
+    for(int i = 0; i < 260; ++i)
+    {
+        unsigned a = Azar(i * 7919u + (tiempo / 2) * 104729u), b = Azar(a);
+        float x = (float)(a % (unsigned)W), y = (float)(b % (unsigned)fin);
+        uint8_t v = (b & 1) ? 190 : 0;
+        Caja(x, y, x + p * 1.5f, y + p, v, v, v, 70);
+    }
+
+    // banda de seguimiento que baja
+    float by = (tiempo % 240) / 240.0f * (fin - p * 14);
+    Caja(0, by, W, by + p * 14, 200, 255, 210, 16);
+    Caja(0, by + p * 5, W, by + p * 6, 255, 255, 255, 30);
+
+    // cortes de imagen ocasionales
+    if(tiempo % 90 < 7)
+        for(int i = 0; i < 5; ++i)
+        {
+            unsigned a = Azar(tiempo * 31u + i);
+            float y = (float)(a % (unsigned)(fin - p * 3));
+            float x = (float)(Azar(a) % (unsigned)(W * 0.6f));
+            Caja(x, y, x + W * 0.4f, y + p, 210, 255, 220, 70);
+            Caja(x + p * 8, y + p, x + W * 0.3f, y + p * 2, 255, 40, 90, 55);
+        }
+}
+
 static void DibujarOpciones()
 {
     float H = (float)pantalla->alto;
@@ -107,16 +183,8 @@ static void DibujarOpciones()
 
     TEXTO(T0, x, H * 0.015f, H / 180.0f, 232, 240, 232);
 
-    // barra verde pixelada detras de la opcion elegida
     float y = H * 0.205f, p = H / 135.0f;
-    Caja(x - p * 2, y + c * 3, x + c * 120, y + c * 27, 74, 190, 70, 255);
-    for(int i = 0; i < 9; ++i)
-        for(int j = 0; j < 3; ++j)
-            if((i + j) % 2 == 0)
-            {
-                float ax = x + c * 120 + j * p, ay = y + c * 3 + i * c * 24 / 9;
-                Caja(ax, ay, ax + p, ay + c * 24 / 9, 74, 190, 70, 255 - j * 70);
-            }
+    Barra(x - p * 2, y + c * 3, x + c * 124, y + c * 27);
     TEXTO(T1, x + c, y + c, c, 3, 8, 3); // sombra
     TEXTO(T1, x, y, c, 255, 255, 255);
     TEXTO(T2, x, y + paso * 1, c, 210, 225, 210);
@@ -131,7 +199,9 @@ DECL_HOOKv(FlowRender, void* self, int flags)
     FlowRender(self, flags); // primero el menu original
 
     DibujarFondo();
+    ++tiempo;
     DibujarOpciones();
+    VHS();
 }
 
 extern "C" void OnModLoad()
@@ -147,5 +217,5 @@ extern "C" void OnModLoad()
     if(!DrawRect || !render || !pantalla) { logger->Error("Faltan funciones"); return; }
 
     HOOK(FlowRender, render);
-    logger->Info("Menu Grove 0.3 cargado");
+    logger->Info("Menu Grove 0.4 cargado");
 }
