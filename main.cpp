@@ -1,4 +1,4 @@
-// Menu Omi Was v1.8 (GTA SA 2.10 arm64)
+// Menu Omi Was v1.9 (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
@@ -13,7 +13,7 @@
 #include <SLES/OpenSLES.h>
 #include <GLES2/gl2.h>
 
-MYMOD(com.grove.menuprueba, OmiWasMenu, 1.8, OmiWas)
+MYMOD(com.grove.menuprueba, OmiWasMenu, 1.9, OmiWas)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -40,7 +40,11 @@ static void* motorAudio;
 static uintptr_t vtablaMenu;
 
 // 0 fondo, 1 titulo, 2 recorte, 3 Resume, 4 Start, 5 Options, 6 Quit, 7 flecha, 8 firma
-static Sprite s[27]; // 16-26: menu de partidas // 9 fondo de ajustes, 10-15 iconos (15 = back)
+static Sprite s[29]; // 27 mapa, 28 velo
+static volatile bool enPartida = false;
+static volatile int mapa = 0; // 0 no, 1 acercando, 2 mapa real
+static long mapaInicio = 0, transInicio = 0;
+static int pantallaAntes = -1; // 16-26: menu de partidas // 9 fondo de ajustes, 10-15 iconos (15 = back)
 static int estado = 0; // 0 sin cargar, 1 listo, -1 fallo
 
 static const int FILAS[4] = { 390, 497, 598, 702 };
@@ -75,12 +79,12 @@ static float Nivel()
 
 static bool CrearAudio(const char* archivo, bool repetir, SLPlayItf* play, SLVolumeItf* vol)
 {
-    static char uri[2][256]; static int usados = 0;
+    static char uri[3][256]; static int usados = 0;
     char ruta[220];
     snprintf(ruta, sizeof(ruta), "/storage/emulated/0/Android_unprotected/data/com.rockstargames.gtasa/files/%s", archivo);
     if(access(ruta, R_OK) != 0)
         snprintf(ruta, sizeof(ruta), "/storage/emulated/0/Android/data/com.rockstargames.gtasa/files/%s", archivo);
-    if(access(ruta, R_OK) != 0 || usados > 1) return false;
+    if(access(ruta, R_OK) != 0 || usados > 2) return false;
     char* dir = uri[usados++];
     snprintf(dir, 256, "file://%s", ruta);
 
@@ -123,7 +127,9 @@ static bool CrearAudio(const char* archivo, bool repetir, SLPlayItf* play, SLVol
 // Suena mientras el menu se dibuja y se pausa al salir
 static void* Vigilante(void*)
 {
-    bool sonando = false, listo = false, fallo = false, introSuena = false;
+    bool introSuena = false, fallo[2] = { false, false };
+    SLPlayItf play[2] = { nullptr, nullptr };
+    SLVolumeItf vol[2] = { nullptr, nullptr };
     SLPlayItf playIntro = nullptr; SLVolumeItf volIntro = nullptr;
     for(;;)
     {
@@ -135,13 +141,16 @@ static void* Vigilante(void*)
         }
         if(intro == 2 && playIntro) { (*playIntro)->SetPlayState(playIntro, SL_PLAYSTATE_PAUSED); playIntro = nullptr; }
         bool enMenu = intro != 1 && ultimoMenu != 0 && Milis() - ultimoMenu < 500;
-        if(enMenu && !listo && !fallo) { listo = CrearAudio("menu_musica.m4a", true, &reproductor, &volumen); fallo = !listo; }
-        if(!listo) continue;
-        float v = Nivel();
-        (*volumen)->SetVolumeLevel(volumen, v > 0.001f ? (SLmillibel)(2000.0f * log10f(v)) : SL_MILLIBEL_MIN);
-        if(enMenu == sonando) continue;
-        sonando = enMenu;
-        (*reproductor)->SetPlayState(reproductor, sonando ? SL_PLAYSTATE_PLAYING : SL_PLAYSTATE_PAUSED);
+        int cual = enMenu ? (enPartida ? 1 : 0) : -1;
+        if(cual >= 0 && !play[cual] && !fallo[cual])
+            fallo[cual] = !CrearAudio(cual ? "pausa_musica.m4a" : "menu_musica.m4a", true, &play[cual], &vol[cual]);
+        float nivel = Nivel() * 0.55f;
+        for(int i = 0; i < 2; ++i)
+        {
+            if(!play[i]) continue;
+            (*vol[i])->SetVolumeLevel(vol[i], nivel > 0.001f ? (SLmillibel)(2000.0f * log10f(nivel)) : SL_MILLIBEL_MIN);
+            (*play[i])->SetPlayState(play[i], i == cual ? SL_PLAYSTATE_PLAYING : SL_PLAYSTATE_PAUSED);
+        }
     }
     return nullptr;
 }
@@ -156,7 +165,7 @@ static bool Cargar()
     if(!f) { logger->Error("No encuentro files/westside.dat"); return false; }
 
     int n = 0;
-    if(fread(&n, 4, 1, f) != 1 || n != 27) { fclose(f); return false; }
+    if(fread(&n, 4, 1, f) != 1 || n != 29) { fclose(f); return false; }
     for(int i = 0; i < n; ++i)
     {
         int c[6]; // x, y, w, h, anchoTextura, altoTextura
@@ -193,6 +202,10 @@ static float Interpolar(float p)
     return FILAS[a] + (FILAS[a + 1] - FILAS[a]) * (p - a);
 }
 
+static const float ZOOM = 7000.0f;
+static bool PosicionCJ(float* u, float* v);
+static void DibujarMapa(float u, float v, float tam, float cx, float cy);
+
 static void DibujarMenu()
 {
     long ahora = Milis();
@@ -203,6 +216,12 @@ static void DibujarMenu()
 
     float mover = Interpolar(posicion) - FILAS[0];
     Poner(0, 0, 255);
+    float u, v;
+    if(enPartida && PosicionCJ(&u, &v))
+    {
+        DibujarMapa(u, v, ZOOM, 1850, 540);
+        Poner(28, 0, 255);
+    }
     Poner(1, 0, 255);
     Poner(2, mover, 255);
     for(int i = 0; i < 4; ++i)
@@ -474,7 +493,7 @@ static void Filtro()
 static unsigned int (*Mostrar)(void*, void*);
 static unsigned int HookOf_Mostrar(void* display, void* superficie)
 {
-    if(intro == 1 || (ultimoMenu != 0 && Milis() - ultimoMenu < 250)) Filtro();
+    if(intro == 1 || (mapa != 2 && ultimoMenu != 0 && Milis() - ultimoMenu < 250)) Filtro();
     return Mostrar(display, superficie);
 }
 
@@ -644,8 +663,68 @@ static void AccionPartidas(void* self)
     modo = 2;
 }
 
+// ---- Mapa ----
+struct Punto3 { float x, y, z; };
+static Punto3 (*Coordenadas)(int);
+static void* (*Jugador)(int);
+static bool PosicionCJ(float* u, float* v)
+{
+    if(!Jugador(-1)) return false;
+    Punto3 p = Coordenadas(-1);
+    *u = (p.x + 3000.0f) / 6000.0f; *v = (3000.0f - p.y) / 6000.0f;
+    if(*u < 0) *u = 0; if(*u > 1) *u = 1;
+    if(*v < 0) *v = 0; if(*v > 1) *v = 1;
+    return true;
+}
+
+static void DibujarMapa(float u, float v, float tam, float cx, float cy)
+{
+    PonerEn(27, cx - u * tam, cy - v * tam, tam / 2048.0f, 255);
+    float e = pantalla->alto / 1080.0f, px = cx * e, py = cy * e, r = 11 * e;
+    CRect borde = { px - r - 4 * e, py - r - 4 * e, px + r + 4 * e, py + r + 4 * e };
+    CRect punto = { px - r, py - r, px + r, py + r };
+    CRGBA negro = { 0, 0, 0, 255 }, verde = { 90, 220, 70, 255 };
+    DrawRect(borde, negro);
+    DrawRect(punto, verde);
+}
+
+static void Acercar()
+{
+    float u, v;
+    if(!PosicionCJ(&u, &v)) { mapa = 2; return; }
+    float t = (Milis() - mapaInicio) / 700.0f;
+    if(t >= 1.0f) { mapa = 2; transInicio = Milis(); t = 1.0f; }
+    float k = t * t * (3.0f - 2.0f * t);
+    float centro = pantalla->ancho / (pantalla->alto / 1080.0f) / 2.0f;
+    float tam = ZOOM + (1080.0f - ZOOM) * k;
+    float cx = 1850.0f + (centro + (u - 0.5f) * 1080.0f - 1850.0f) * k;
+    float cy = 540.0f + (v - 0.5f) * 1080.0f * k;
+    Sombra(255);
+    DibujarMapa(u, v, tam, cx, cy);
+}
+
+// Fundido corto al cambiar de menu
+static void Transicion(int tipo)
+{
+    if(tipo != pantallaAntes) { pantallaAntes = tipo; transInicio = Milis(); }
+    long t = Milis() - transInicio;
+    if(t < 320) Sombra((uint8_t)(255 * (320 - t) / 320));
+}
+
 DECL_HOOKv(FlowRender, void* self, int flags)
 {
+    static long ultimoCuadro = 0;
+    bool menuPrincipal = *(uintptr_t*)self == vtablaMenu + 16;
+    if(Milis() - ultimoCuadro > 500) { mapa = 0; pantallaAntes = -1; }
+    ultimoCuadro = Milis();
+    if(mapa == 2 && menuPrincipal && estado == 1)
+    {
+        // se deja ver el mapa del propio juego, sin botones encima
+        ultimoMenu = Milis(); ultimoDibujo = ultimoAjustes = ultimoPartidas = 0;
+        Poner(21, 0, 255);
+        Transicion(3);
+        return;
+    }
     FlowRender(self, flags);
     uintptr_t clase = *(uintptr_t*)self;
     if(clase != vtablaMenu + 16 && clase != vtablaAjustes + 16 && clase != vtablaPartidas + 16) return;
@@ -657,6 +736,7 @@ DECL_HOOKv(FlowRender, void* self, int flags)
         ultimoPartidas = ultimoMenu = Milis();
         ultimoDibujo = ultimoAjustes = 0;
         DibujarPartidas();
+        Transicion(2);
         return;
     }
     ultimoPartidas = 0;
@@ -665,12 +745,16 @@ DECL_HOOKv(FlowRender, void* self, int flags)
         ultimoAjustes = ultimoMenu = Milis();
         ultimoDibujo = 0;
         DibujarAjustes();
+        Transicion(1);
         return;
     }
     if(intro == 0) intro = 1; // la primera vez que sale el menu
     ultimoDibujo = ultimoMenu = Milis();
     ultimoAjustes = 0;
+    enPartida = Jugando(false);
     DibujarMenu();
+    Transicion(0);
+    if(mapa == 1) Acercar();
     if(salida != 0)
     {
         CRect todo = { 0, 0, (float)pantalla->ancho, (float)pantalla->alto };
@@ -754,6 +838,7 @@ DECL_HOOKv(FlujoUpdate, void* self, float dt)
 
 DECL_HOOKv(MenuUpdate, void* self, float dt)
 {
+    if(mapa == 2) return; // el carrusel oculto no recibe toques
     MenuUpdate(self, dt);
     if(salida != 0)
     {
@@ -768,7 +853,7 @@ DECL_HOOKv(MenuUpdate, void* self, float dt)
     Sonido(motorAudio, 1, 0.0f, 1.0f);
     switch(accion)
     {
-        case 0: salida = Milis(); break; // primero se desvanece
+        case 0: if(Jugando(false)) OnResume(self); else salida = Milis(); break; // primero se desvanece
         case 1: OnStartGame(self); break;
         case 2: OnSettings(self); break;
         case 3: OnExit(self); break;
@@ -779,10 +864,28 @@ DECL_HOOKv(MenuUpdate, void* self, float dt)
 DECL_HOOKv(Toque, int tipo, int id, int x, int y)
 {
     if(intro == 1) { if(tipo == 1 && Milis() - introInicio > 800) intro = 2; return; } // tocar la salta
+    if(mapa == 1) return;
+    if(mapa == 2 && Milis() - ultimoMenu < 200)
+    {
+        float e = pantalla->alto / 1080.0f;
+        if(x / e < 320 && y / e > 940)
+        {
+            if(tipo == 1) { mapa = 0; sonar = true; }
+            return;
+        }
+        Toque(tipo, id, x, y);
+        return;
+    }
     if(Milis() - ultimoPartidas < 200) { ToquePartidas(tipo, x, y); return; }
     if((tipo == 2 && Milis() - ultimoAjustes < 200) || (tipo != 2 && id == dedoAjuste))
     {
         ToqueAjustes(tipo, id, x, y);
+        return;
+    }
+    if(tipo == 1 && enPartida && Milis() - ultimoDibujo < 200 && x / (pantalla->alto / 1080.0f) > 1400)
+    {
+        mapa = 1; mapaInicio = Milis(); sonar = true;
+        dedo = -1; tocando = -1;
         return;
     }
     if(tipo == 2 && Milis() - ultimoDibujo < 200)
@@ -863,6 +966,8 @@ extern "C" void OnModLoad()
     BUSCAR(Alinear, "_ZN5CFont14SetOrientationEh")
     BUSCAR(Margen, "_ZN5CFont8SetWrapxEf")
     BUSCAR(VaciarLetras, "_ZN5CFont16RenderFontBufferEv")
+    BUSCAR(Coordenadas, "_Z15FindPlayerCoorsi")
+    BUSCAR(Jugador, "_Z13FindPlayerPedi")
     uintptr_t flujo = aml->GetSym(juego, "_ZN10FlowScreen6UpdateEf");
     uintptr_t render = aml->GetSym(juego, "_ZN10FlowScreen6RenderEi");
     uintptr_t update = aml->GetSym(juego, "_ZN14MainMenuScreen6UpdateEf");
@@ -884,5 +989,5 @@ extern "C" void OnModLoad()
     { uintptr_t f = aml->GetSym(juego, "_ZN11YesNoScreen6RenderEi"); if(f) { HOOK(PantallaSiNo, f); } }
     pthread_t hilo;
     pthread_create(&hilo, nullptr, Vigilante, nullptr);
-    logger->Info("Menu Omi Was 1.8 cargado");
+    logger->Info("Menu Omi Was 1.9 cargado");
 }
