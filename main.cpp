@@ -1,4 +1,4 @@
-// Menu Omi Was v1.5 (GTA SA 2.10 arm64)
+// Menu Omi Was v1.6 (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
@@ -6,12 +6,13 @@
 #include <string.h>
 #include <time.h>
 #include <dlfcn.h>
+#include <math.h>
 #include <pthread.h>
 #include <unistd.h>
 #include <SLES/OpenSLES.h>
 #include <GLES2/gl2.h>
 
-MYMOD(com.grove.menuprueba, OmiWasMenu, 1.5, OmiWas)
+MYMOD(com.grove.menuprueba, OmiWasMenu, 1.6, OmiWas)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -29,6 +30,7 @@ static void* (*CopiarARaster)(void*, RwImagen*);
 static void* (*CrearTextura)(void*);
 static int (*BorrarImagen)(RwImagen*);
 static void (*OnResume)(void*);
+static void (*DrawRect)(const CRect&, const CRGBA&);
 static void (*OnStartGame)(void*);
 static void (*OnSettings)(void*);
 static void (*OnExit)(void*);
@@ -57,6 +59,16 @@ static long Milis()
 
 // ---- Musica del menu (OpenSL ES, incluido en Android) ----
 static SLPlayItf reproductor = nullptr;
+static SLVolumeItf volumen = nullptr;
+static volatile long salida = 0; // momento en que se toco Resume
+
+// 1 = normal, 0 = silencio: 2 s quieto y 2 s desvaneciendo
+static float Nivel()
+{
+    if(salida == 0) return 1.0f;
+    float v = 1.0f - (Milis() - salida - 2000) / 2000.0f;
+    return v > 1.0f ? 1.0f : (v < 0.0f ? 0.0f : v);
+}
 
 static bool CrearMusica()
 {
@@ -75,6 +87,8 @@ static bool CrearMusica()
     SLInterfaceID* idMotor = (SLInterfaceID*)dlsym(lib, "SL_IID_ENGINE");
     SLInterfaceID* idPlay = (SLInterfaceID*)dlsym(lib, "SL_IID_PLAY");
     SLInterfaceID* idSeek = (SLInterfaceID*)dlsym(lib, "SL_IID_SEEK");
+    SLInterfaceID* idVol = (SLInterfaceID*)dlsym(lib, "SL_IID_VOLUME");
+    if(!idVol) return false;
     if(!crear || !idMotor || !idPlay || !idSeek) return false;
 
     SLObjectItf motor, mezcla, jugador;
@@ -90,14 +104,15 @@ static bool CrearMusica()
     SLDataSource fuente = { &origen, &formato };
     SLDataLocator_OutputMix salida = { SL_DATALOCATOR_OUTPUTMIX, mezcla };
     SLDataSink destino = { &salida, nullptr };
-    const SLInterfaceID ids[] = { *idSeek };
-    const SLboolean req[] = { SL_BOOLEAN_TRUE };
-    if((*m)->CreateAudioPlayer(m, &jugador, &fuente, &destino, 1, ids, req) != SL_RESULT_SUCCESS) return false;
+    const SLInterfaceID ids[] = { *idSeek, *idVol };
+    const SLboolean req[] = { SL_BOOLEAN_TRUE, SL_BOOLEAN_TRUE };
+    if((*m)->CreateAudioPlayer(m, &jugador, &fuente, &destino, 2, ids, req) != SL_RESULT_SUCCESS) return false;
     if((*jugador)->Realize(jugador, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS) return false;
     SLSeekItf bucle;
     (*jugador)->GetInterface(jugador, *idSeek, &bucle);
     (*bucle)->SetLoop(bucle, SL_BOOLEAN_TRUE, 0, SL_TIME_UNKNOWN);
     (*jugador)->GetInterface(jugador, *idPlay, &reproductor);
+    (*jugador)->GetInterface(jugador, *idVol, &volumen);
     return true;
 }
 
@@ -107,10 +122,13 @@ static void* Vigilante(void*)
     bool sonando = false, listo = false, fallo = false;
     for(;;)
     {
-        usleep(150000);
+        usleep(60000);
         bool enMenu = ultimoMenu != 0 && Milis() - ultimoMenu < 500;
         if(enMenu && !listo && !fallo) { listo = CrearMusica(); fallo = !listo; }
-        if(!listo || enMenu == sonando) continue;
+        if(!listo) continue;
+        float v = Nivel();
+        (*volumen)->SetVolumeLevel(volumen, v > 0.001f ? (SLmillibel)(2000.0f * log10f(v)) : SL_MILLIBEL_MIN);
+        if(enMenu == sonando) continue;
         sonando = enMenu;
         (*reproductor)->SetPlayState(reproductor, sonando ? SL_PLAYSTATE_PLAYING : SL_PLAYSTATE_PAUSED);
     }
@@ -305,8 +323,6 @@ static const char* FS =
     " float golpe = step(mod(t, 7.0), 0.22);"                    // interferencia cada 7 s
     " float tira = azar(vec2(floor(c.y * 45.0), q));"
     " c.x += golpe * (tira - 0.5) * 0.12;"
-    " float borde = 1.0 - step(0.055, c.y);"                     // franja inferior
-    " c.x += borde * (azar(vec2(fila, q + 3.0)) - 0.5) * 0.08;"
     " float d = 0.0035 + golpe * 0.008;"                          // colores separados
     " vec3 m = vec3(texture2D(tex, c + vec2(d, 0.0)).r, texture2D(tex, c).g, texture2D(tex, c - vec2(d, 0.0)).b);"
     " float gris = dot(m, vec3(0.3, 0.59, 0.11));"
@@ -314,7 +330,6 @@ static const char* FS =
     " col = col * 0.93 + 0.035;"
     " col *= 0.92 + 0.08 * step(1.0, mod(gl_FragCoord.y, 4.0));"  // lineas
     " col += (azar(uv * 731.0 + q) - 0.5) * 0.10;"               // grano
-    " col += borde * step(0.55, azar(vec2(floor(uv.x * 90.0), fila + q))) * 0.55;"
     " col += golpe * step(0.72, tira) * azar(vec2(floor(uv.x * 260.0), fila)) * 0.45;"
     " vec2 v = uv - 0.5; col *= 1.0 - dot(v, v) * 0.55;"          // vineta suave
     " gl_FragColor = vec4(col, 1.0); }";
@@ -390,7 +405,7 @@ static void Filtro()
     static const float cuadro[] = { -1,-1, 1,-1, -1,1, 1,1 };
     p_glUseProgram(prog);
     p_glUniform1i(uTex, 0);
-    p_glUniform1f(uT, (Milis() % 70000) / 1000.0f);
+    p_glUniform1f(uT, salida != 0 ? 1.0f : (Milis() % 70000) / 1000.0f);
     p_glBindBuffer(GL_ARRAY_BUFFER, 0);
     p_glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, cuadro);
     p_glEnableVertexAttribArray(0);
@@ -436,6 +451,12 @@ DECL_HOOKv(FlowRender, void* self, int flags)
     ultimoDibujo = ultimoMenu = Milis();
     ultimoAjustes = 0;
     DibujarMenu();
+    if(salida != 0)
+    {
+        CRect todo = { 0, 0, (float)pantalla->ancho, (float)pantalla->alto };
+        CRGBA negro = { 0, 0, 0, (uint8_t)(255 * (1.0f - Nivel())) };
+        DrawRect(todo, negro);
+    }
 }
 
 // ---- Otras pantallas del menu (ajustes, partidas...) ----
@@ -513,6 +534,12 @@ DECL_HOOKv(FlujoUpdate, void* self, float dt)
 DECL_HOOKv(MenuUpdate, void* self, float dt)
 {
     MenuUpdate(self, dt);
+    if(salida != 0)
+    {
+        pendiente = -1;
+        if(Milis() - salida >= 4100) { OnResume(self); salida = 0; ultimoMenu = 0; }
+        return;
+    }
     if(sonar) { sonar = false; Sonido(motorAudio, 4, 0.0f, 1.0f); }
     int accion = pendiente;
     if(accion < 0) return;
@@ -520,7 +547,7 @@ DECL_HOOKv(MenuUpdate, void* self, float dt)
     Sonido(motorAudio, 1, 0.0f, 1.0f);
     switch(accion)
     {
-        case 0: OnResume(self); break;
+        case 0: salida = Milis(); break; // primero se desvanece
         case 1: OnStartGame(self); break;
         case 2: OnSettings(self); break;
         case 3: OnExit(self); break;
@@ -579,6 +606,7 @@ extern "C" void OnModLoad()
     BUSCAR(CopiarARaster, "_Z20RwRasterSetFromImageP8RwRasterP7RwImage")
     BUSCAR(CrearTextura, "_Z15RwTextureCreateP8RwRaster")
     BUSCAR(BorrarImagen, "_Z14RwImageDestroyP7RwImage")
+    BUSCAR(DrawRect, "_ZN9CSprite2d8DrawRectERK5CRectRK5CRGBA")
     BUSCAR(OnResume, "_ZN14MainMenuScreen8OnResumeEv")
     BUSCAR(OnStartGame, "_ZN14MainMenuScreen11OnStartGameEv")
     BUSCAR(OnSettings, "_ZN14MainMenuScreen10OnSettingsEv")
@@ -616,5 +644,5 @@ extern "C" void OnModLoad()
     { uintptr_t f = aml->GetSym(juego, "_ZN11YesNoScreen6RenderEi"); if(f) { HOOK(PantallaSiNo, f); } }
     pthread_t hilo;
     pthread_create(&hilo, nullptr, Vigilante, nullptr);
-    logger->Info("Menu Omi Was 1.5 cargado");
+    logger->Info("Menu Omi Was 1.6 cargado");
 }
