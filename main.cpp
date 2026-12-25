@@ -1,4 +1,4 @@
-// Menu Omi Was v1.4 (GTA SA 2.10 arm64)
+// Menu Omi Was v1.5 (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
@@ -9,8 +9,9 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <SLES/OpenSLES.h>
+#include <GLES2/gl2.h>
 
-MYMOD(com.grove.menuprueba, OmiWasMenu, 1.4, OmiWas)
+MYMOD(com.grove.menuprueba, OmiWasMenu, 1.5, OmiWas)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -36,7 +37,7 @@ static void* motorAudio;
 static uintptr_t vtablaMenu;
 
 // 0 fondo, 1 titulo, 2 recorte, 3 Resume, 4 Start, 5 Options, 6 Quit, 7 flecha, 8 firma
-static Sprite s[15]; // 9 fondo de ajustes, 10-14 iconos
+static Sprite s[16]; // 9 fondo de ajustes, 10-15 iconos (15 = back)
 static int estado = 0; // 0 sin cargar, 1 listo, -1 fallo
 
 static const int FILAS[4] = { 390, 497, 598, 702 };
@@ -126,7 +127,7 @@ static bool Cargar()
     if(!f) { logger->Error("No encuentro files/westside.dat"); return false; }
 
     int n = 0;
-    if(fread(&n, 4, 1, f) != 1 || n != 15) { fclose(f); return false; }
+    if(fread(&n, 4, 1, f) != 1 || n != 16) { fclose(f); return false; }
     for(int i = 0; i < n; ++i)
     {
         int c[6]; // x, y, w, h, anchoTextura, altoTextura
@@ -208,14 +209,13 @@ static void DibujarAjustes()
 
     float centro = pantalla->ancho / (pantalla->alto / 1080.0f) / 2.0f;
     Poner(9, 0, 255);
-    for(int i = 0; i < 5; ++i)
+    for(int i = 0; i < 6; ++i)
     {
         float lejos = i - giro; if(lejos < 0) lejos = -lejos;
         if(lejos > 2.2f) continue;
         float gris = 255 - (lejos > 1 ? 1 : lejos) * 150;
         Poner(10 + i, 0, (uint8_t)gris, centro - 960 + (i - giro) * SEPARA);
     }
-    Poner(7, -300, 255, -490); // flecha para volver
 }
 
 static void ToqueAjustes(int tipo, int id, int x, int y)
@@ -242,13 +242,12 @@ static void ToqueAjustes(int tipo, int id, int x, int y)
     else
     {
         float dx = x / e - pantalla->ancho / e / 2.0f;
-        if(x / e < 260 && y / e < 220) accionAjuste = 5; // volver
-        else if(dx > 360) ++nuevo;
+        if(dx > 360) ++nuevo;
         else if(dx < -360) --nuevo;
         else accionAjuste = icono;
     }
     if(nuevo < 0) nuevo = 0;
-    if(nuevo > 4) nuevo = 4;
+    if(nuevo > 5) nuevo = 5;
     arrastre = 0;
     if(nuevo != icono) { icono = nuevo; sonar = true; }
 }
@@ -268,6 +267,156 @@ static void Elegir(int i)
     if(i < 0 || i > 3 || i == elegida) return;
     elegida = i;
     sonar = true;
+}
+
+// ---- Filtro de cinta sobre TODA la pantalla ----
+#define GL(f) static decltype(&f) p_##f = nullptr;
+#define LISTA GL(glGetIntegerv) GL(glIsEnabled) GL(glEnable) GL(glDisable) GL(glCreateShader) GL(glShaderSource) \
+    GL(glCompileShader) GL(glGetShaderiv) GL(glCreateProgram) GL(glAttachShader) GL(glBindAttribLocation) GL(glLinkProgram) \
+    GL(glGetProgramiv) GL(glUseProgram) GL(glGetUniformLocation) GL(glUniform1f) GL(glUniform1i) GL(glGenTextures) \
+    GL(glBindTexture) GL(glTexParameteri) GL(glActiveTexture) GL(glCopyTexImage2D) GL(glBindBuffer) GL(glBindFramebuffer) \
+    GL(glVertexAttribPointer) GL(glEnableVertexAttribArray) GL(glDisableVertexAttribArray) GL(glGetVertexAttribiv) \
+    GL(glGetVertexAttribPointerv) GL(glDrawArrays) GL(glViewport) GL(glColorMask) GL(glGetBooleanv)
+LISTA
+#undef GL
+static void (*p_glBindVertexArray)(GLuint) = nullptr;
+
+static bool CargarGL()
+{
+    void* lib = dlopen("libGLESv2.so", RTLD_NOW);
+    if(!lib) return false;
+    bool ok = true;
+#define GL(f) p_##f = (decltype(&f))dlsym(lib, #f); if(!p_##f) ok = false;
+    LISTA
+#undef GL
+    p_glBindVertexArray = (void (*)(GLuint))dlsym(lib, "glBindVertexArray");
+    return ok;
+}
+
+static const char* VS =
+    "attribute vec2 p; varying vec2 uv;"
+    "void main(){ uv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }";
+static const char* FS =
+    "precision mediump float; varying vec2 uv; uniform sampler2D tex; uniform float t;"
+    "float azar(vec2 c){ return fract(sin(dot(c, vec2(12.9898, 78.233))) * 43758.5453); }"
+    "void main(){"
+    " vec2 c = uv; float fila = floor(c.y * 240.0); float q = floor(t * 18.0);"
+    " c.x += (azar(vec2(fila, q)) - 0.5) * 0.0022;"             // temblor de cinta
+    " float golpe = step(mod(t, 7.0), 0.22);"                    // interferencia cada 7 s
+    " float tira = azar(vec2(floor(c.y * 45.0), q));"
+    " c.x += golpe * (tira - 0.5) * 0.12;"
+    " float borde = 1.0 - step(0.055, c.y);"                     // franja inferior
+    " c.x += borde * (azar(vec2(fila, q + 3.0)) - 0.5) * 0.08;"
+    " float d = 0.0035 + golpe * 0.008;"                          // colores separados
+    " vec3 m = vec3(texture2D(tex, c + vec2(d, 0.0)).r, texture2D(tex, c).g, texture2D(tex, c - vec2(d, 0.0)).b);"
+    " float gris = dot(m, vec3(0.3, 0.59, 0.11));"
+    " vec3 col = mix(m, vec3(gris), 0.85);"
+    " col = col * 0.93 + 0.035;"
+    " col *= 0.92 + 0.08 * step(1.0, mod(gl_FragCoord.y, 4.0));"  // lineas
+    " col += (azar(uv * 731.0 + q) - 0.5) * 0.10;"               // grano
+    " col += borde * step(0.55, azar(vec2(floor(uv.x * 90.0), fila + q))) * 0.55;"
+    " col += golpe * step(0.72, tira) * azar(vec2(floor(uv.x * 260.0), fila)) * 0.45;"
+    " vec2 v = uv - 0.5; col *= 1.0 - dot(v, v) * 0.55;"          // vineta suave
+    " gl_FragColor = vec4(col, 1.0); }";
+
+static GLuint Compilar(GLenum tipo, const char* codigo)
+{
+    GLuint sh = p_glCreateShader(tipo);
+    p_glShaderSource(sh, 1, &codigo, nullptr);
+    p_glCompileShader(sh);
+    GLint ok = 0; p_glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+    return ok ? sh : 0;
+}
+
+static void Filtro()
+{
+    static int listo = 0;
+    static GLuint prog = 0, textura = 0;
+    static GLint uTex, uT;
+    if(listo < 0) return;
+    if(listo == 0)
+    {
+        listo = -1;
+        if(!CargarGL()) return;
+        GLuint v = Compilar(GL_VERTEX_SHADER, VS), f = Compilar(GL_FRAGMENT_SHADER, FS);
+        if(!v || !f) { logger->Error("No compila el filtro"); return; }
+        prog = p_glCreateProgram();
+        p_glAttachShader(prog, v); p_glAttachShader(prog, f);
+        p_glBindAttribLocation(prog, 0, "p");
+        p_glLinkProgram(prog);
+        GLint ok = 0; p_glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+        if(!ok) return;
+        uTex = p_glGetUniformLocation(prog, "tex");
+        uT = p_glGetUniformLocation(prog, "t");
+        p_glGenTextures(1, &textura);
+        listo = 1;
+    }
+
+    // guardar el estado del juego
+    GLint progAntes, activa, texAntes, bufAntes, fbo, vista[4], vao = 0;
+    GLboolean mascara[4];
+    p_glGetIntegerv(GL_CURRENT_PROGRAM, &progAntes);
+    p_glGetIntegerv(GL_ACTIVE_TEXTURE, &activa);
+    p_glActiveTexture(GL_TEXTURE0);
+    p_glGetIntegerv(GL_TEXTURE_BINDING_2D, &texAntes);
+    if(p_glBindVertexArray) { p_glGetIntegerv(0x85B5, &vao); p_glBindVertexArray(0); }
+    p_glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &bufAntes);
+    p_glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
+    p_glGetIntegerv(GL_VIEWPORT, vista);
+    p_glGetBooleanv(GL_COLOR_WRITEMASK, mascara);
+    GLint aOn, aTam, aTipo, aNorm, aPaso, aBuf; void* aPtr = nullptr;
+    p_glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &aOn);
+    p_glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_SIZE, &aTam);
+    p_glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_TYPE, &aTipo);
+    p_glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_NORMALIZED, &aNorm);
+    p_glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_STRIDE, &aPaso);
+    p_glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &aBuf);
+    p_glGetVertexAttribPointerv(0, GL_VERTEX_ATTRIB_ARRAY_POINTER, &aPtr);
+    const GLenum ajustes[] = { GL_BLEND, GL_DEPTH_TEST, GL_CULL_FACE, GL_SCISSOR_TEST, GL_STENCIL_TEST };
+    GLboolean estaba[5];
+    for(int i = 0; i < 5; ++i) { estaba[i] = p_glIsEnabled(ajustes[i]); p_glDisable(ajustes[i]); }
+
+    // copiar la pantalla ya dibujada y pintarla con el filtro
+    int W = pantalla->ancho, H = pantalla->alto;
+    p_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    p_glViewport(0, 0, W, H);
+    p_glColorMask(1, 1, 1, 1);
+    p_glBindTexture(GL_TEXTURE_2D, textura);
+    p_glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 0, 0, W, H, 0);
+    p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    static const float cuadro[] = { -1,-1, 1,-1, -1,1, 1,1 };
+    p_glUseProgram(prog);
+    p_glUniform1i(uTex, 0);
+    p_glUniform1f(uT, (Milis() % 70000) / 1000.0f);
+    p_glBindBuffer(GL_ARRAY_BUFFER, 0);
+    p_glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, cuadro);
+    p_glEnableVertexAttribArray(0);
+    p_glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+    // devolver todo como estaba
+    p_glBindBuffer(GL_ARRAY_BUFFER, aBuf);
+    p_glVertexAttribPointer(0, aTam, aTipo, aNorm, aPaso, aPtr);
+    if(!aOn) p_glDisableVertexAttribArray(0);
+    p_glBindBuffer(GL_ARRAY_BUFFER, bufAntes);
+    if(p_glBindVertexArray) p_glBindVertexArray(vao);
+    p_glBindTexture(GL_TEXTURE_2D, texAntes);
+    p_glActiveTexture(activa);
+    p_glUseProgram(progAntes);
+    p_glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    p_glViewport(vista[0], vista[1], vista[2], vista[3]);
+    p_glColorMask(mascara[0], mascara[1], mascara[2], mascara[3]);
+    for(int i = 0; i < 5; ++i) if(estaba[i]) p_glEnable(ajustes[i]);
+}
+
+// Se llama justo antes de mostrar cada cuadro
+static unsigned int (*Mostrar)(void*, void*);
+static unsigned int HookOf_Mostrar(void* display, void* superficie)
+{
+    if(ultimoMenu != 0 && Milis() - ultimoMenu < 250) Filtro();
+    return Mostrar(display, superficie);
 }
 
 DECL_HOOKv(FlowRender, void* self, int flags)
@@ -455,6 +604,9 @@ extern "C" void OnModLoad()
     HOOK(FlowRender, render);
     HOOK(MenuUpdate, update);
     HOOK(Toque, toque);
+    void* egl = dlopen("libEGL.so", RTLD_NOW);
+    void* mostrar = egl ? dlsym(egl, "eglSwapBuffers") : nullptr;
+    if(mostrar) aml->Hook(mostrar, (void*)HookOf_Mostrar, (void**)&Mostrar);
     { uintptr_t f = aml->GetSym(juego, "_ZN10MenuScreen6RenderEi"); if(f) { HOOK(PantallaBase, f); } }
     { uintptr_t f = aml->GetSym(juego, "_ZN12SelectScreen6RenderEi"); if(f) { HOOK(PantallaSeleccion, f); } }
     { uintptr_t f = aml->GetSym(juego, "_ZN11AudioScreen6RenderEi"); if(f) { HOOK(PantallaAudio, f); } }
@@ -464,5 +616,5 @@ extern "C" void OnModLoad()
     { uintptr_t f = aml->GetSym(juego, "_ZN11YesNoScreen6RenderEi"); if(f) { HOOK(PantallaSiNo, f); } }
     pthread_t hilo;
     pthread_create(&hilo, nullptr, Vigilante, nullptr);
-    logger->Info("Menu Omi Was 1.4 cargado");
+    logger->Info("Menu Omi Was 1.5 cargado");
 }
