@@ -1,4 +1,4 @@
-// Menu Omi Was v1.9 (GTA SA 2.10 arm64)
+// Menu Omi Was v1.10 (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
@@ -13,7 +13,7 @@
 #include <SLES/OpenSLES.h>
 #include <GLES2/gl2.h>
 
-MYMOD(com.grove.menuprueba, OmiWasMenu, 1.9, OmiWas)
+MYMOD(com.grove.menuprueba, OmiWasMenu, 1.10, OmiWas)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -44,6 +44,9 @@ static Sprite s[29]; // 27 mapa, 28 velo
 static volatile bool enPartida = false;
 static volatile int mapa = 0; // 0 no, 1 acercando, 2 mapa real
 static long mapaInicio = 0, transInicio = 0;
+// el segundo toque que abre el mapa lo hace el plugin
+static void (*EventoToque)(int, int, int, int) = nullptr;
+static volatile int toqueX = 0, toqueY = 0, toqueId = 0, cuadrosMapa = 0;
 static int pantallaAntes = -1; // 16-26: menu de partidas // 9 fondo de ajustes, 10-15 iconos (15 = back)
 static int estado = 0; // 0 sin cargar, 1 listo, -1 fallo
 
@@ -721,6 +724,11 @@ DECL_HOOKv(FlowRender, void* self, int flags)
     {
         // se deja ver el mapa del propio juego, sin botones encima
         ultimoMenu = Milis(); ultimoDibujo = ultimoAjustes = ultimoPartidas = 0;
+        ++cuadrosMapa;
+        if(cuadrosMapa == 3) EventoToque(2, toqueId, toqueX, toqueY);
+        if(cuadrosMapa == 6) EventoToque(1, toqueId, toqueX, toqueY);
+        // tapa el menu vacio mientras el juego abre el mapa
+        if(cuadrosMapa < 14) { Sombra(255); return; }
         Poner(21, 0, 255);
         Transicion(3);
         return;
@@ -885,6 +893,7 @@ DECL_HOOKv(Toque, int tipo, int id, int x, int y)
     if(tipo == 1 && enPartida && Milis() - ultimoDibujo < 200 && x / (pantalla->alto / 1080.0f) > 1400)
     {
         mapa = 1; mapaInicio = Milis(); sonar = true;
+        toqueX = x; toqueY = y; toqueId = id; cuadrosMapa = 0;
         dedo = -1; tocando = -1;
         return;
     }
@@ -966,6 +975,7 @@ extern "C" void OnModLoad()
     BUSCAR(Alinear, "_ZN5CFont14SetOrientationEh")
     BUSCAR(Margen, "_ZN5CFont8SetWrapxEf")
     BUSCAR(VaciarLetras, "_ZN5CFont16RenderFontBufferEv")
+    BUSCAR(EventoToque, "_Z14AND_TouchEventiiii")
     BUSCAR(Coordenadas, "_Z15FindPlayerCoorsi")
     BUSCAR(Jugador, "_Z13FindPlayerPedi")
     uintptr_t flujo = aml->GetSym(juego, "_ZN10FlowScreen6UpdateEf");
@@ -989,5 +999,5 @@ extern "C" void OnModLoad()
     { uintptr_t f = aml->GetSym(juego, "_ZN11YesNoScreen6RenderEi"); if(f) { HOOK(PantallaSiNo, f); } }
     pthread_t hilo;
     pthread_create(&hilo, nullptr, Vigilante, nullptr);
-    logger->Info("Menu Omi Was 1.9 cargado");
+    logger->Info("Menu Omi Was 1.10 cargado");
 }
