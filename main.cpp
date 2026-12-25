@@ -1,4 +1,4 @@
-// Menu Omi Was v1.7 (GTA SA 2.10 arm64)
+// Menu Omi Was v1.8 (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
@@ -13,7 +13,7 @@
 #include <SLES/OpenSLES.h>
 #include <GLES2/gl2.h>
 
-MYMOD(com.grove.menuprueba, OmiWasMenu, 1.7, OmiWas)
+MYMOD(com.grove.menuprueba, OmiWasMenu, 1.8, OmiWas)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -40,7 +40,7 @@ static void* motorAudio;
 static uintptr_t vtablaMenu;
 
 // 0 fondo, 1 titulo, 2 recorte, 3 Resume, 4 Start, 5 Options, 6 Quit, 7 flecha, 8 firma
-static Sprite s[16]; // 9 fondo de ajustes, 10-15 iconos (15 = back)
+static Sprite s[27]; // 16-26: menu de partidas // 9 fondo de ajustes, 10-15 iconos (15 = back)
 static int estado = 0; // 0 sin cargar, 1 listo, -1 fallo
 
 static const int FILAS[4] = { 390, 497, 598, 702 };
@@ -156,7 +156,7 @@ static bool Cargar()
     if(!f) { logger->Error("No encuentro files/westside.dat"); return false; }
 
     int n = 0;
-    if(fread(&n, 4, 1, f) != 1 || n != 16) { fclose(f); return false; }
+    if(fread(&n, 4, 1, f) != 1 || n != 27) { fclose(f); return false; }
     for(int i = 0; i < n; ++i)
     {
         int c[6]; // x, y, w, h, anchoTextura, altoTextura
@@ -478,13 +478,188 @@ static unsigned int HookOf_Mostrar(void* display, void* superficie)
     return Mostrar(display, superficie);
 }
 
+// ---- Partidas: nueva, cargar y borrar ----
+static uintptr_t vtablaPartidas, nombres;
+static int* ranuras; // 0 = ocupada
+static int (*CargarRanura)(int);
+static void (*BorrarRanura)(int);
+static void (*ActualizarRanuras)(bool);
+static bool (*Jugando)(bool);
+static void (*NuevaPartida)(void*);
+static void (*CargarPartida)(void*);
+static void (*Regresar)(void*);
+static void (*Imprimir)(float, float, uint16_t*);
+static void (*Escala)(float);
+static void (*ColorLetra)(CRGBA);
+static void (*Estilo)(uint8_t);
+static void (*Alinear)(uint8_t);
+static void (*Margen)(float);
+static void (*VaciarLetras)();
+
+enum { NADA, NUEVA, CARGAR, BORRAR, SALIR };
+static volatile int modo = 0;      // 0 menu, 1 cargar, 2 borrar, 3 confirmar
+static volatile int boton = 0, fila = -1, orden = NADA;
+static volatile long ultimoPartidas = 0, aviso = 0;
+static float cursor = 0;
+static const int BOTON_Y[3] = { 133, 268, 465 };
+
+static int FilaY(int ranura) { return ranura == 8 ? 260 : 345 + ranura * 66; }
+
+static void PonerEn(int i, float x, float y, float tam, uint8_t gris)
+{
+    float e = pantalla->alto / 1080.0f;
+    CRect r = { x * e, y * e, (x + s[i].w * tam) * e, (y + s[i].h * tam) * e };
+    CRGBA color = { gris, gris, gris, 255 };
+    Dibujar(&s[i].textura, r, color);
+}
+
+static void Sombra(uint8_t alfa)
+{
+    CRect todo = { 0, 0, (float)pantalla->ancho, (float)pantalla->alto };
+    CRGBA negro = { 0, 0, 0, alfa };
+    DrawRect(todo, negro);
+}
+
+static void DibujarPartidas()
+{
+    static long previo = 0;
+    long ahora = Milis();
+    float dt = (ahora - previo) / 1000.0f; previo = ahora;
+    float paso = dt * 14.0f; if(paso > 1.0f || paso < 0.0f) paso = 1.0f;
+    cursor += (boton - cursor) * paso;
+    int a = cursor < 1 ? 0 : 1;
+    float y = BOTON_Y[a] + (BOTON_Y[a + 1] - BOTON_Y[a]) * (cursor - a);
+    float e = pantalla->alto / 1080.0f;
+
+    Poner(16, 0, 255);
+    if(modo != 0) Sombra(110);
+    Poner(17, y - BOTON_Y[0], 255);
+    for(int i = 0; i < 3; ++i)
+    {
+        float lejos = cursor - i; if(lejos < 0) lejos = -lejos;
+        if(lejos > 1) lejos = 1;
+        Poner(18 + i, 0, (uint8_t)(255 * lejos));
+    }
+    Poner(21, 0, 255);
+    Poner(22, y - BOTON_Y[0], 255);
+    // en partida, New Game pide un segundo toque
+    if(aviso != 0 && ahora - aviso < 3000 && (ahora / 250) % 2) Poner(17, 0, 255);
+
+    if(modo == 1 || modo == 2)
+    {
+        Poner(23, 0, 255);
+        Poner(24, 0, 255);
+        for(int i = 0; i < 9; ++i)
+            if(ranuras[i] != 0) PonerEn(25, 975, FilaY(i) - 30, 0.6f, 255);
+        for(int i = 0; i < 9; ++i)
+        {
+            if(ranuras[i] != 0) continue;
+            uint16_t texto[64];
+            const uint16_t* origen = (const uint16_t*)(nombres + i * 0x208);
+            int n = 0; while(n < 63 && origen[n]) { texto[n] = origen[n]; ++n; }
+            texto[n] = 0;
+            CRGBA color = { 255, 255, 255, 255 };
+            if(i == fila) color = { 120, 220, 80, 255 };
+            Estilo(1); Alinear(1); Margen((float)pantalla->ancho);
+            Escala(e * 1.9f); ColorLetra(color);
+            Imprimir(975 * e, (FilaY(i) - 22) * e, texto);
+        }
+        VaciarLetras();
+    }
+    if(modo == 3)
+    {
+        Sombra(150);
+        float centro = pantalla->ancho / e / 2.0f;
+        Poner(26, 0, 255, centro - 960);
+    }
+}
+
+static void ToquePartidas(int tipo, int x, int y)
+{
+    if(tipo != 1) return;
+    float e = pantalla->alto / 1080.0f;
+    float dx = x / e, dy = y / e;
+    if(modo == 3)
+    {
+        float c = dx - (pantalla->ancho / e / 2.0f - 960);
+        if(dy > 500 && dy < 650 && c > 660 && c < 870) orden = BORRAR;
+        else if(dy > 500 && dy < 650 && c > 1030 && c < 1220) { modo = 2; fila = -1; sonar = true; }
+        return;
+    }
+    if(dx < 320 && dy > 940)
+    {
+        if(modo != 0) { modo = 0; fila = -1; sonar = true; }
+        else orden = SALIR;
+        return;
+    }
+    if(dx < 580)
+        for(int i = 0; i < 3; ++i)
+            if(dy > BOTON_Y[i] - 65 && dy < BOTON_Y[i] + 65)
+            {
+                boton = i; fila = -1; sonar = true;
+                if(i == 0) { modo = 0; orden = NUEVA; }
+                else modo = i;
+                return;
+            }
+    if((modo == 1 || modo == 2) && dx > 920 && dx < 1780)
+        for(int i = 0; i < 9; ++i)
+            if(dy > FilaY(i) - 33 && dy <= FilaY(i) + 33 && ranuras[i] == 0)
+            {
+                if(modo == 2) { fila = i; modo = 3; }
+                else if(fila == i) orden = CARGAR;
+                else fila = i;
+                sonar = true;
+                return;
+            }
+}
+
+// Se llama desde el hilo del juego
+static void AccionPartidas(void* self)
+{
+    if(sonar) { sonar = false; Sonido(motorAudio, 4, 0.0f, 1.0f); }
+    int o = orden;
+    if(o == NADA) return;
+    orden = NADA;
+    Sonido(motorAudio, o == SALIR ? 2 : 1, 0.0f, 1.0f);
+    if(o == SALIR) { Regresar(self); return; }
+    if(o == NUEVA)
+    {
+        if(Jugando(false) && (aviso == 0 || Milis() - aviso > 3000)) { aviso = Milis(); return; }
+        aviso = 0;
+        NuevaPartida(nullptr);
+        return;
+    }
+    if(fila < 0 || fila > 8 || ranuras[fila] != 0) return;
+    if(o == CARGAR)
+    {
+        // el metodo del juego solo lee el numero de ranura en +0x10
+        uint32_t falso[8] = { 0 };
+        falso[4] = fila;
+        CargarPartida(falso);
+        return;
+    }
+    BorrarRanura(fila);
+    ActualizarRanuras(false);
+    fila = -1;
+    modo = 2;
+}
+
 DECL_HOOKv(FlowRender, void* self, int flags)
 {
     FlowRender(self, flags);
     uintptr_t clase = *(uintptr_t*)self;
-    if(clase != vtablaMenu + 16 && clase != vtablaAjustes + 16) return;
+    if(clase != vtablaMenu + 16 && clase != vtablaAjustes + 16 && clase != vtablaPartidas + 16) return;
     if(estado == 0) estado = Cargar() ? 1 : -1;
     if(estado != 1) return; // si falla, queda el menu original
+    if(clase == vtablaPartidas + 16)
+    {
+        if(Milis() - ultimoPartidas > 500) { modo = 0; boton = 0; fila = -1; orden = NADA; aviso = 0; cursor = 0; }
+        ultimoPartidas = ultimoMenu = Milis();
+        ultimoDibujo = ultimoAjustes = 0;
+        DibujarPartidas();
+        return;
+    }
+    ultimoPartidas = 0;
     if(clase == vtablaAjustes + 16)
     {
         ultimoAjustes = ultimoMenu = Milis();
@@ -515,7 +690,7 @@ static void AntesDeOtraPantalla()
     {
         ultimoMenu = Milis();
         Poner(9, 0, 255);
-        ultimoDibujo = ultimoAjustes = 0; // los toques vuelven al juego
+        ultimoDibujo = ultimoAjustes = ultimoPartidas = 0; // los toques vuelven al juego
     }
 }
 
@@ -566,6 +741,7 @@ DECL_HOOKv(PantallaSiNo, void* self, int flags)
 DECL_HOOKv(FlujoUpdate, void* self, float dt)
 {
     FlujoUpdate(self, dt);
+    if(*(uintptr_t*)self == vtablaPartidas + 16) { AccionPartidas(self); return; }
     if(*(uintptr_t*)self != vtablaAjustes + 16) return;
     if(sonar) { sonar = false; Sonido(motorAudio, 4, 0.0f, 1.0f); }
     int a = accionAjuste;
@@ -603,6 +779,7 @@ DECL_HOOKv(MenuUpdate, void* self, float dt)
 DECL_HOOKv(Toque, int tipo, int id, int x, int y)
 {
     if(intro == 1) { if(tipo == 1 && Milis() - introInicio > 800) intro = 2; return; } // tocar la salta
+    if(Milis() - ultimoPartidas < 200) { ToquePartidas(tipo, x, y); return; }
     if((tipo == 2 && Milis() - ultimoAjustes < 200) || (tipo != 2 && id == dedoAjuste))
     {
         ToqueAjustes(tipo, id, x, y);
@@ -669,6 +846,23 @@ extern "C" void OnModLoad()
     BUSCAR(Opcion[4], "_ZN14SettingsScreen17OnLanguageOptionsEv")
     BUSCAR(Volver, "_ZN14SettingsScreen6OnBackEv")
 
+    BUSCAR(vtablaPartidas, "_ZTV15StartGameScreen")
+    BUSCAR(nombres, "_ZN19CGenericGameStorage15ms_SlotFileNameE")
+    BUSCAR(ranuras, "_ZN19CGenericGameStorage8ms_SlotsE")
+    BUSCAR(CargarRanura, "_Z13Menu_LoadSloti")
+    BUSCAR(BorrarRanura, "_Z15Menu_DeleteSloti")
+    BUSCAR(ActualizarRanuras, "_Z18Menu_PopulateSavesb")
+    BUSCAR(Jugando, "_Z18Menu_IsPlayingGameb")
+    BUSCAR(NuevaPartida, "_ZN15StartGameScreen14OnNewGameCheckEv")
+    BUSCAR(CargarPartida, "_ZN10LoadScreen19LoadScreenSelection4LoadEv")
+    BUSCAR(Regresar, "_ZN10FlowScreen6OnBackEv")
+    BUSCAR(Imprimir, "_ZN5CFont11PrintStringEffPt")
+    BUSCAR(Escala, "_ZN5CFont8SetScaleEf")
+    BUSCAR(ColorLetra, "_ZN5CFont8SetColorE5CRGBA")
+    BUSCAR(Estilo, "_ZN5CFont12SetFontStyleEh")
+    BUSCAR(Alinear, "_ZN5CFont14SetOrientationEh")
+    BUSCAR(Margen, "_ZN5CFont8SetWrapxEf")
+    BUSCAR(VaciarLetras, "_ZN5CFont16RenderFontBufferEv")
     uintptr_t flujo = aml->GetSym(juego, "_ZN10FlowScreen6UpdateEf");
     uintptr_t render = aml->GetSym(juego, "_ZN10FlowScreen6RenderEi");
     uintptr_t update = aml->GetSym(juego, "_ZN14MainMenuScreen6UpdateEf");
@@ -690,5 +884,5 @@ extern "C" void OnModLoad()
     { uintptr_t f = aml->GetSym(juego, "_ZN11YesNoScreen6RenderEi"); if(f) { HOOK(PantallaSiNo, f); } }
     pthread_t hilo;
     pthread_create(&hilo, nullptr, Vigilante, nullptr);
-    logger->Info("Menu Omi Was 1.7 cargado");
+    logger->Info("Menu Omi Was 1.8 cargado");
 }
