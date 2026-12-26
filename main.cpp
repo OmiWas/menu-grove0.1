@@ -1,4 +1,4 @@
-// Menu Omi Was v1.10 (GTA SA 2.10 arm64)
+// Menu Omi Was v1.12 (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
@@ -13,7 +13,7 @@
 #include <SLES/OpenSLES.h>
 #include <GLES2/gl2.h>
 
-MYMOD(com.grove.menuprueba, OmiWasMenu, 1.10, OmiWas)
+MYMOD(com.grove.menuprueba, OmiWasMenu, 1.12, OmiWas)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -47,6 +47,9 @@ static long mapaInicio = 0, transInicio = 0;
 // el segundo toque que abre el mapa lo hace el plugin
 static void (*EventoToque)(int, int, int, int) = nullptr;
 static volatile int toqueX = 0, toqueY = 0, toqueId = 0, cuadrosMapa = 0;
+static uintptr_t dirToque = 0;
+static bool toquePuesto = false;
+static void PonerToque(); // nuestro tacto va primero que el del Cheat Menu
 static int pantallaAntes = -1; // 16-26: menu de partidas // 9 fondo de ajustes, 10-15 iconos (15 = back)
 static int estado = 0; // 0 sin cargar, 1 listo, -1 fallo
 
@@ -147,7 +150,7 @@ static void* Vigilante(void*)
         int cual = enMenu ? (enPartida ? 1 : 0) : -1;
         if(cual >= 0 && !play[cual] && !fallo[cual])
             fallo[cual] = !CrearAudio(cual ? "pausa_musica.m4a" : "menu_musica.m4a", true, &play[cual], &vol[cual]);
-        float nivel = Nivel() * 0.55f;
+        float nivel = Nivel() * 0.4f;
         for(int i = 0; i < 2; ++i)
         {
             if(!play[i]) continue;
@@ -562,7 +565,7 @@ static void DibujarPartidas()
         if(lejos > 1) lejos = 1;
         Poner(18 + i, 0, (uint8_t)(255 * lejos));
     }
-    Poner(21, 0, 255);
+    Poner(21, -130, 255, 30); // back mas arriba
     Poner(22, y - BOTON_Y[0], 255);
     // en partida, New Game pide un segundo toque
     if(aviso != 0 && ahora - aviso < 3000 && (ahora / 250) % 2) Poner(17, 0, 255);
@@ -608,7 +611,7 @@ static void ToquePartidas(int tipo, int x, int y)
         else if(dy > 500 && dy < 650 && c > 1030 && c < 1220) { modo = 2; fila = -1; sonar = true; }
         return;
     }
-    if(dx < 320 && dy > 940)
+    if(dx < 340 && dy > 800 && dy < 980)
     {
         if(modo != 0) { modo = 0; fila = -1; sonar = true; }
         else orden = SALIR;
@@ -717,6 +720,7 @@ static void Transicion(int tipo)
 DECL_HOOKv(FlowRender, void* self, int flags)
 {
     static long ultimoCuadro = 0;
+    if(!toquePuesto) { toquePuesto = true; PonerToque(); }
     bool menuPrincipal = *(uintptr_t*)self == vtablaMenu + 16;
     if(Milis() - ultimoCuadro > 500) { mapa = 0; pantallaAntes = -1; }
     ultimoCuadro = Milis();
@@ -729,7 +733,7 @@ DECL_HOOKv(FlowRender, void* self, int flags)
         if(cuadrosMapa == 6) EventoToque(1, toqueId, toqueX, toqueY);
         // tapa el menu vacio mientras el juego abre el mapa
         if(cuadrosMapa < 14) { Sombra(255); return; }
-        Poner(21, 0, 255);
+        Poner(21, -130, 255, 30); // back mas arriba
         Transicion(3);
         return;
     }
@@ -876,7 +880,7 @@ DECL_HOOKv(Toque, int tipo, int id, int x, int y)
     if(mapa == 2 && Milis() - ultimoMenu < 200)
     {
         float e = pantalla->alto / 1080.0f;
-        if(x / e < 320 && y / e > 940)
+        if(x / e < 340 && y / e > 800 && y / e < 980)
         {
             if(tipo == 1) { mapa = 0; sonar = true; }
             return;
@@ -921,6 +925,11 @@ DECL_HOOKv(Toque, int tipo, int id, int x, int y)
         return;
     }
     Toque(tipo, id, x, y);
+}
+
+static void PonerToque()
+{
+    if(dirToque) { HOOK(Toque, dirToque); }
 }
 
 #define BUSCAR(var, nombre) var = (decltype(+(var)))aml->GetSym(juego, nombre); \
@@ -986,7 +995,7 @@ extern "C" void OnModLoad()
     HOOK(FlujoUpdate, flujo);
     HOOK(FlowRender, render);
     HOOK(MenuUpdate, update);
-    HOOK(Toque, toque);
+    dirToque = toque; // se engancha al salir el menu, despues de los demas mods
     void* egl = dlopen("libEGL.so", RTLD_NOW);
     void* mostrar = egl ? dlsym(egl, "eglSwapBuffers") : nullptr;
     if(mostrar) aml->Hook(mostrar, (void*)HookOf_Mostrar, (void**)&Mostrar);
@@ -999,5 +1008,5 @@ extern "C" void OnModLoad()
     { uintptr_t f = aml->GetSym(juego, "_ZN11YesNoScreen6RenderEi"); if(f) { HOOK(PantallaSiNo, f); } }
     pthread_t hilo;
     pthread_create(&hilo, nullptr, Vigilante, nullptr);
-    logger->Info("Menu Omi Was 1.10 cargado");
+    logger->Info("Menu Omi Was 1.12 cargado");
 }
