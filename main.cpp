@@ -1,4 +1,4 @@
-// Menu Omi Was v1.16 (GTA SA 2.10 arm64)
+// Menu Omi Was v1.17 (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
@@ -13,7 +13,7 @@
 #include <SLES/OpenSLES.h>
 #include <GLES2/gl2.h>
 
-MYMOD(com.grove.menuprueba, OmiWasMenu, 1.16, OmiWas)
+MYMOD(com.grove.menuprueba, OmiWasMenu, 1.17, OmiWas)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -555,6 +555,9 @@ static uint16_t Normalizar(uint16_t c)
 {
     switch(c)
     {
+        case 0x80: case 0x81: case 0xC1: return 'A'; case 0x86: case 0x87: case 0xC9: return 'E';
+        case 0x8A: case 0x8B: case 0xCD: return 'I'; case 0x8E: case 0x8F: case 0xD3: return 'O';
+        case 0x92: case 0x93: case 0xDA: return 'U';
         case 0x98: return 0xE1; case 0x9E: return 0xE9; case 0xA2: return 0xED;
         case 0xA6: return 0xF3; case 0xAA: return 0xFA; case 0xAD: return 0xD1;
         case 0xAE: return 0xF1; case 0xAF: return 0xBF; case 0xB0: return 0xA1;
@@ -854,6 +857,8 @@ DECL_HOOKv(FlowRender, void* self, int flags)
 
 // ---- Listas de ajustes con letra, barra y marco propios ----
 static bool enLista = false;
+static float antesBarra[16], ahoraBarra[16]; // renglones que tienen barra
+static int cuantas = 0;
 static uintptr_t vtablaAudio = 0, vtablaIdioma = 0;
 
 static bool EsOriginal(void* self)
@@ -884,7 +889,7 @@ static float YReal(float y) { return y * EscalaVirtual(); }
 DECL_HOOK(float, TextoJuego, void* self, uint16_t* texto, int alinear, int estilo, CRGBA* color, bool a1,
           float ax, float ay, float bx, float by, bool a2, int* lineas)
 {
-    if(!enLista || estado != 1 || !texto || EsPalabra(texto, "back"))
+    if(!enLista || estado != 1 || !texto || ay > 430)
         return TextoJuego(self, texto, alinear, estilo, color, a1, ax, ay, bx, by, a2, lineas);
     float e = pantalla->alto / 1080.0f, S = EscalaVirtual();
     float izquierda = XReal(ax), derecha = XReal(ax + bx), medio = YReal(ay + by / 2);
@@ -904,7 +909,12 @@ DECL_HOOK(float, TextoJuego, void* self, uint16_t* texto, int alinear, int estil
         return 0;
     }
     if(alinear == 2) hueco = 420; // los valores pueden crecer hacia la izquierda
-    else if(by <= 30 && bx < 300) hueco = 500;
+    else if(by <= 30)
+    {
+        bool conBarra = false;
+        for(int i = 0; i < 16; ++i) if(ay > antesBarra[i] - 12 && ay < antesBarra[i] + 12) conBarra = true;
+        hueco = conBarra ? 490 : 700;
+    }
     if(ancho > hueco) { tam *= hueco / ancho; ancho = hueco; }
     float x = izquierda / e;
     if(alinear == 2) x = derecha / e - ancho;
@@ -916,6 +926,7 @@ DECL_HOOK(float, TextoJuego, void* self, uint16_t* texto, int alinear, int estil
 DECL_HOOK(float, BarraJuego, void* self, float ax, float ay, float bx, float by, float valor, bool a1, uint8_t a2, bool a3)
 {
     if(!enLista || estado != 1) return BarraJuego(self, ax, ay, bx, by, valor, a1, a2, a3);
+    if(cuantas < 16) ahoraBarra[cuantas++] = ay;
     float x1 = XReal(ax), x2 = XReal(bx), alto = YReal(by) - YReal(ay), medio = (YReal(ay) + YReal(by)) / 2;
     float v = valor < 0 ? 0 : (valor > 1 ? 1 : valor);
     CRGBA verde = { 74, 190, 70, 255 };
@@ -957,7 +968,8 @@ DECL_HOOKv(PantallaBase, void* self, int flags)
 DECL_HOOKv(PantallaSeleccion, void* self, int flags)
 {
     ultimaLista = Milis(); // sin filtro
-    if(EsOriginal(self)) { ultimoMenu = Milis(); PantallaSeleccion(self, flags); return; }
+    for(int i = 0; i < 16; ++i) { antesBarra[i] = ahoraBarra[i]; ahoraBarra[i] = -100; }
+    cuantas = 0;
     AntesDeOtraPantalla();
     enLista = true;
     PantallaSeleccion(self, flags);
@@ -1182,5 +1194,5 @@ extern "C" void OnModLoad()
     vtablaIdioma = aml->GetSym(juego, "_ZTV14LanguageScreen");
     pthread_t hilo;
     pthread_create(&hilo, nullptr, Vigilante, nullptr);
-    logger->Info("Menu Omi Was 1.16 cargado");
+    logger->Info("Menu Omi Was 1.17 cargado");
 }
