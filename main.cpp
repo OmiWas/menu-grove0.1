@@ -1,4 +1,4 @@
-// Menu Omi Was v1.12 (GTA SA 2.10 arm64)
+// Menu Omi Was v1.13 (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
@@ -13,7 +13,7 @@
 #include <SLES/OpenSLES.h>
 #include <GLES2/gl2.h>
 
-MYMOD(com.grove.menuprueba, OmiWasMenu, 1.12, OmiWas)
+MYMOD(com.grove.menuprueba, OmiWasMenu, 1.13, OmiWas)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -40,7 +40,7 @@ static void* motorAudio;
 static uintptr_t vtablaMenu;
 
 // 0 fondo, 1 titulo, 2 recorte, 3 Resume, 4 Start, 5 Options, 6 Quit, 7 flecha, 8 firma
-static Sprite s[29]; // 27 mapa, 28 velo
+static Sprite s[118]; // 29 marco, 30 recorte Si/No, 31+ letras // 27 mapa, 28 velo
 static volatile bool enPartida = false;
 static volatile int mapa = 0; // 0 no, 1 acercando, 2 mapa real
 static long mapaInicio = 0, transInicio = 0;
@@ -171,7 +171,7 @@ static bool Cargar()
     if(!f) { logger->Error("No encuentro files/westside.dat"); return false; }
 
     int n = 0;
-    if(fread(&n, 4, 1, f) != 1 || n != 29) { fclose(f); return false; }
+    if(fread(&n, 4, 1, f) != 1 || n != 118) { fclose(f); return false; }
     for(int i = 0; i < n; ++i)
     {
         int c[6]; // x, y, w, h, anchoTextura, altoTextura
@@ -545,6 +545,67 @@ static void Sombra(uint8_t alfa)
     DrawRect(todo, negro);
 }
 
+// ---- Letra dibujada a mano ----
+static const uint16_t LETRAS[] = { 71, 74, 72, 67, 70, 73, 66, 68, 65, 69, 209, 75, 79, 80, 76, 82, 78, 83, 81, 77, 84, 85, 90, 86, 87, 89, 50, 49, 48, 88, 52, 51, 53, 57, 54, 56, 55, 100, 102, 104, 105, 106, 98, 103, 99, 101, 97, 108, 107, 241, 112, 115, 111, 113, 110, 109, 114, 233, 237, 225, 116, 117, 118, 119, 120, 122, 121, 33, 243, 250, 63, 191, 161, 58, 59, 46, 44, 39, 34, 36, 41, 40, 37, 38, 47, 43, 45 };
+static const int NUM_LETRAS = sizeof(LETRAS) / sizeof(uint16_t);
+
+// El juego guarda los acentos con sus propios codigos
+static uint16_t Normalizar(uint16_t c)
+{
+    switch(c)
+    {
+        case 0x98: return 0xE1; case 0x9E: return 0xE9; case 0xA2: return 0xED;
+        case 0xA6: return 0xF3; case 0xAA: return 0xFA; case 0xAD: return 0xD1;
+        case 0xAE: return 0xF1; case 0xAF: return 0xBF; case 0xB0: return 0xA1;
+    }
+    return c;
+}
+
+static int Indice(uint16_t c)
+{
+    c = Normalizar(c);
+    for(int i = 0; i < NUM_LETRAS; ++i) if(LETRAS[i] == c) return i;
+    return -1;
+}
+
+static float Ancho(const uint16_t* t, float tam)
+{
+    float w = 0;
+    for(; *t; ++t)
+    {
+        int i = Indice(*t);
+        w += i < 0 ? 34 * tam : (s[31 + i].x + 6) * tam;
+    }
+    return w;
+}
+
+// x, y en coordenadas del dibujo; y es la linea base
+static void Texto(const uint16_t* t, float x, float y, float tam, uint8_t r, uint8_t g, uint8_t b)
+{
+    float e = pantalla->alto / 1080.0f;
+    CRGBA color = { r, g, b, 255 };
+    for(; *t; ++t)
+    {
+        int i = Indice(*t);
+        if(i < 0) { x += 34 * tam; continue; }
+        Sprite& l = s[31 + i];
+        float arriba = y + l.y * tam;
+        CRect caja = { x * e, arriba * e, (x + l.w * tam) * e, (arriba + l.h * tam) * e };
+        Dibujar(&l.textura, caja, color);
+        x += (l.x + 6) * tam;
+    }
+}
+
+static void Centrado(const uint16_t* t, float x, float y, float tam, uint8_t r, uint8_t g, uint8_t b)
+{
+    Texto(t, x - Ancho(t, tam) / 2, y, tam, r, g, b);
+}
+
+#define T(x) ((const uint16_t*)u##x)
+static volatile int sino = -1;        // lo que se toco: 0 si, 1 no
+static volatile long sinoTiempo = 0;
+static float cursorSino = 1;
+
 static void DibujarPartidas()
 {
     static long previo = 0;
@@ -573,29 +634,35 @@ static void DibujarPartidas()
     if(modo == 1 || modo == 2)
     {
         Poner(23, 0, 255);
-        Poner(24, 0, 255);
-        for(int i = 0; i < 9; ++i)
-            if(ranuras[i] != 0) PonerEn(25, 975, FilaY(i) - 30, 0.6f, 255);
+        Texto(T("Auto Save:"), 975, 200, 0.45f, 255, 255, 255);
         for(int i = 0; i < 9; ++i)
         {
-            if(ranuras[i] != 0) continue;
+            float base = FilaY(i) + 14;
+            if(ranuras[i] != 0) { Texto(T("Empty Slot"), 975, base, 0.4f, 165, 115, 95); continue; }
             uint16_t texto[64];
             const uint16_t* origen = (const uint16_t*)(nombres + i * 0x208);
             int n = 0; while(n < 63 && origen[n]) { texto[n] = origen[n]; ++n; }
             texto[n] = 0;
-            CRGBA color = { 255, 255, 255, 255 };
-            if(i == fila) color = { 120, 220, 80, 255 };
-            Estilo(1); Alinear(1); Margen((float)pantalla->ancho);
-            Escala(e * 1.9f); ColorLetra(color);
-            Imprimir(975 * e, (FilaY(i) - 22) * e, texto);
+            float tam = 0.44f, ancho = Ancho(texto, tam);
+            if(ancho > 780) tam *= 780 / ancho;
+            if(i == fila) Texto(texto, 975, base, tam, 120, 220, 80);
+            else Texto(texto, 975, base, tam, 255, 255, 255);
         }
-        VaciarLetras();
     }
     if(modo == 3)
     {
         Sombra(150);
         float centro = pantalla->ancho / e / 2.0f;
-        Poner(26, 0, 255, centro - 960);
+        float dx = centro - 960;
+        Poner(29, 0, 255, dx);
+        Centrado(T("Are you sure you're"), centro, 420, 0.42f, 255, 255, 255);
+        Centrado(T("going to delete it?"), centro, 495, 0.42f, 255, 255, 255);
+        cursorSino += ((sino == 0 ? 0 : 1) - cursorSino) * paso; // el recorte se desliza
+        Poner(30, 0, 255, dx + 420 * cursorSino);
+        uint8_t gs = (uint8_t)(255 * cursorSino), gn = (uint8_t)(255 * (1 - cursorSino));
+        // sobre el recorte el texto va en rojo (Yes) o negro (No)
+        Centrado(T("Yes"), 750 + dx, 665, 0.5f, 215 + (uint8_t)(40 * cursorSino), gs < 40 ? 25 : gs, gs < 40 ? 25 : gs);
+        Centrado(T("No"), 1170 + dx, 665, 0.5f, gn, gn, gn);
     }
 }
 
@@ -607,8 +674,11 @@ static void ToquePartidas(int tipo, int x, int y)
     if(modo == 3)
     {
         float c = dx - (pantalla->ancho / e / 2.0f - 960);
-        if(dy > 500 && dy < 650 && c > 660 && c < 870) orden = BORRAR;
-        else if(dy > 500 && dy < 650 && c > 1030 && c < 1220) { modo = 2; fila = -1; sonar = true; }
+        if(dy > 580 && dy < 720 && sino < 0)
+        {
+            if(c > 630 && c < 880) { sino = 0; sinoTiempo = Milis(); sonar = true; }
+            else if(c > 1050 && c < 1300) { sino = 1; sinoTiempo = Milis(); sonar = true; }
+        }
         return;
     }
     if(dx < 340 && dy > 800 && dy < 980)
@@ -630,7 +700,7 @@ static void ToquePartidas(int tipo, int x, int y)
         for(int i = 0; i < 9; ++i)
             if(dy > FilaY(i) - 33 && dy <= FilaY(i) + 33 && ranuras[i] == 0)
             {
-                if(modo == 2) { fila = i; modo = 3; }
+                if(modo == 2) { fila = i; modo = 3; sino = -1; cursorSino = 1; }
                 else if(fila == i) orden = CARGAR;
                 else fila = i;
                 sonar = true;
@@ -642,6 +712,12 @@ static void ToquePartidas(int tipo, int x, int y)
 static void AccionPartidas(void* self)
 {
     if(sonar) { sonar = false; Sonido(motorAudio, 4, 0.0f, 1.0f); }
+    if(sino >= 0 && Milis() - sinoTiempo > 280) // espera a que llegue el recorte
+    {
+        if(sino == 0) orden = BORRAR;
+        else { modo = 2; fila = -1; }
+        sino = -1;
+    }
     int o = orden;
     if(o == NADA) return;
     orden = NADA;
@@ -1008,5 +1084,5 @@ extern "C" void OnModLoad()
     { uintptr_t f = aml->GetSym(juego, "_ZN11YesNoScreen6RenderEi"); if(f) { HOOK(PantallaSiNo, f); } }
     pthread_t hilo;
     pthread_create(&hilo, nullptr, Vigilante, nullptr);
-    logger->Info("Menu Omi Was 1.12 cargado");
+    logger->Info("Menu Omi Was 1.13 cargado");
 }
