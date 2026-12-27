@@ -1,4 +1,4 @@
-// Menu Omi Was v1.13 (GTA SA 2.10 arm64)
+// Menu Omi Was v1.14 (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
@@ -13,7 +13,7 @@
 #include <SLES/OpenSLES.h>
 #include <GLES2/gl2.h>
 
-MYMOD(com.grove.menuprueba, OmiWasMenu, 1.13, OmiWas)
+MYMOD(com.grove.menuprueba, OmiWasMenu, 1.14, OmiWas)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -40,7 +40,7 @@ static void* motorAudio;
 static uintptr_t vtablaMenu;
 
 // 0 fondo, 1 titulo, 2 recorte, 3 Resume, 4 Start, 5 Options, 6 Quit, 7 flecha, 8 firma
-static Sprite s[118]; // 29 marco, 30 recorte Si/No, 31+ letras // 27 mapa, 28 velo
+static Sprite s[122]; // 118 marco, 119 palomita, 120 tache, 121 barra // 29 marco, 30 recorte Si/No, 31+ letras // 27 mapa, 28 velo
 static volatile bool enPartida = false;
 static volatile int mapa = 0; // 0 no, 1 acercando, 2 mapa real
 static long mapaInicio = 0, transInicio = 0;
@@ -48,6 +48,7 @@ static long mapaInicio = 0, transInicio = 0;
 static void (*EventoToque)(int, int, int, int) = nullptr;
 static volatile int toqueX = 0, toqueY = 0, toqueId = 0, cuadrosMapa = 0;
 static uintptr_t dirToque = 0;
+static volatile long ultimaLista = 0; // sin filtro aqui, para poder leer
 static bool toquePuesto = false;
 static void PonerToque(); // nuestro tacto va primero que el del Cheat Menu
 static int pantallaAntes = -1; // 16-26: menu de partidas // 9 fondo de ajustes, 10-15 iconos (15 = back)
@@ -171,7 +172,7 @@ static bool Cargar()
     if(!f) { logger->Error("No encuentro files/westside.dat"); return false; }
 
     int n = 0;
-    if(fread(&n, 4, 1, f) != 1 || n != 118) { fclose(f); return false; }
+    if(fread(&n, 4, 1, f) != 1 || n != 122) { fclose(f); return false; }
     for(int i = 0; i < n; ++i)
     {
         int c[6]; // x, y, w, h, anchoTextura, altoTextura
@@ -197,7 +198,7 @@ static void Poner(int i, float dy, uint8_t gris, float dx = 0)
 {
     float e = pantalla->alto / 1080.0f;
     CRect r = { (s[i].x + dx) * e, (s[i].y + dy) * e, (s[i].x + s[i].w + dx) * e, (s[i].y + s[i].h + dy) * e };
-    if(i == 0 || i == 9) r = { 0, 0, (float)pantalla->ancho, (float)pantalla->alto };
+    if(i == 0 || i == 9 || i == 118) r = { 0, 0, (float)pantalla->ancho, (float)pantalla->alto };
     CRGBA color = { gris, gris, gris, 255 };
     Dibujar(&s[i].textura, r, color);
 }
@@ -499,7 +500,7 @@ static void Filtro()
 static unsigned int (*Mostrar)(void*, void*);
 static unsigned int HookOf_Mostrar(void* display, void* superficie)
 {
-    if(intro == 1 || (mapa != 2 && ultimoMenu != 0 && Milis() - ultimoMenu < 250)) Filtro();
+    if(intro == 1 || (mapa != 2 && Milis() - ultimaLista > 250 && ultimoMenu != 0 && Milis() - ultimoMenu < 250)) Filtro();
     return Mostrar(display, superficie);
 }
 
@@ -851,6 +852,69 @@ DECL_HOOKv(FlowRender, void* self, int flags)
     }
 }
 
+// ---- Listas de ajustes con letra, barra y marco propios ----
+static bool enLista = false;
+
+static bool EsPalabra(const uint16_t* t, const char* p)
+{
+    for(; *p; ++p, ++t) if((*t | 32) != (*p | 32)) return false;
+    return *t == 0;
+}
+
+static void Figura(int i, float x, float y, float w, float h)
+{
+    CRect caja = { x, y, x + w, y + h };
+    CRGBA blanco = { 255, 255, 255, 255 };
+    Dibujar(&s[i].textura, caja, blanco);
+}
+
+DECL_HOOK(float, TextoJuego, void* self, uint16_t* texto, int alinear, int estilo, CRGBA* color, bool a1,
+          float ax, float ay, float bx, float by, bool a2, int* lineas)
+{
+    if(!enLista || estado != 1 || !texto)
+        return TextoJuego(self, texto, alinear, estilo, color, a1, ax, ay, bx, by, a2, lineas);
+    float e = pantalla->alto / 1080.0f, H = (float)pantalla->alto;
+    float medio = (ay + by) / 2;
+    if(EsPalabra(texto, "on") || EsPalabra(texto, "off"))
+    {
+        float t = H * 0.045f;
+        Figura(EsPalabra(texto, "on") ? 119 : 120, bx - t, medio - t / 2, t, t);
+        return 0;
+    }
+    float tam = ay < H * 0.16f ? 0.72f : 0.36f; // titulo o renglon
+    float ancho = Ancho(texto, tam), hueco = (bx - ax) / e;
+    if(hueco > 100 && ancho > hueco) { tam *= hueco / ancho; ancho = hueco; }
+    float x = ax / e;
+    if(alinear == 2) x = bx / e - ancho;
+    else if(alinear == 0) x = (ax + bx) / 2 / e - ancho / 2;
+    if(color) Texto(texto, x, medio / e + 50 * tam, tam, color->r, color->g, color->b);
+    else Texto(texto, x, medio / e + 50 * tam, tam, 255, 255, 255);
+    return 0;
+}
+
+DECL_HOOK(float, BarraJuego, void* self, float ax, float ay, float bx, float by, float valor, bool a1, uint8_t a2, bool a3)
+{
+    if(!enLista || estado != 1) return BarraJuego(self, ax, ay, bx, by, valor, a1, a2, a3);
+    float ancho = bx - ax, alto = by - ay, medio = (ay + by) / 2;
+    float v = valor < 0 ? 0 : (valor > 1 ? 1 : valor);
+    CRGBA verde = { 74, 190, 70, 255 };
+    for(int i = 0; i < 40 && i < v * 40; ++i) // relleno en forma de cuna, como el dibujo
+    {
+        float media = alto * (0.06f + 0.34f * i / 40.0f);
+        CRect trozo = { ax + ancho * i / 40, medio - media, ax + ancho * (i + 1) / 40, medio + media };
+        DrawRect(trozo, verde);
+    }
+    Figura(121, ax, medio - alto * 0.55f, ancho, alto * 1.1f);
+    return 0;
+}
+
+DECL_HOOK(float, DibujoJuego, void* self, void* textura, CRGBA* color, float ax, float ay, float bx, float by, bool a1)
+{
+    // quita el dibujo grande del personaje; los iconos de radio se quedan
+    if(enLista && estado == 1 && bx - ax > pantalla->ancho * 0.18f && by - ay > pantalla->alto * 0.5f) return 0;
+    return DibujoJuego(self, textura, color, ax, ay, bx, by, a1);
+}
+
 // ---- Otras pantallas del menu (ajustes, partidas...) ----
 static int nivel = 0;
 
@@ -875,7 +939,11 @@ DECL_HOOKv(PantallaBase, void* self, int flags)
 DECL_HOOKv(PantallaSeleccion, void* self, int flags)
 {
     AntesDeOtraPantalla();
+    ultimaLista = Milis();
+    enLista = true;
     PantallaSeleccion(self, flags);
+    enLista = false;
+    if(estado == 1) Poner(118, 0, 255); // tu marco
     --nivel;
 }
 DECL_HOOKv(PantallaAudio, void* self, int flags)
@@ -1082,7 +1150,13 @@ extern "C" void OnModLoad()
     { uintptr_t f = aml->GetSym(juego, "_ZN11StatsScreen6RenderEi"); if(f) { HOOK(PantallaEstadisticas, f); } }
     { uintptr_t f = aml->GetSym(juego, "_ZN11BriefScreen6RenderEi"); if(f) { HOOK(PantallaMensajes, f); } }
     { uintptr_t f = aml->GetSym(juego, "_ZN11YesNoScreen6RenderEi"); if(f) { HOOK(PantallaSiNo, f); } }
+    uintptr_t tx = aml->GetSym(juego, "_ZN10MenuScreen14DrawTextDirectEPt9TextAligni5CRGBAb9CVector2DS3_bPi");
+    uintptr_t br = aml->GetSym(juego, "_ZN10MenuScreen10DrawSliderE9CVector2DS0_fbhb");
+    uintptr_t sp = aml->GetSym(juego, "_ZN10MenuScreen10DrawSpriteEP9RwTexture5CRGBA9CVector2DS3_b");
+    if(tx) { HOOK(TextoJuego, tx); }
+    if(br) { HOOK(BarraJuego, br); }
+    if(sp) { HOOK(DibujoJuego, sp); }
     pthread_t hilo;
     pthread_create(&hilo, nullptr, Vigilante, nullptr);
-    logger->Info("Menu Omi Was 1.13 cargado");
+    logger->Info("Menu Omi Was 1.14 cargado");
 }
