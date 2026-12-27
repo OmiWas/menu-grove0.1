@@ -1,4 +1,4 @@
-// Menu Omi Was v1.14 (GTA SA 2.10 arm64)
+// Menu Omi Was v1.15 (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
@@ -13,7 +13,7 @@
 #include <SLES/OpenSLES.h>
 #include <GLES2/gl2.h>
 
-MYMOD(com.grove.menuprueba, OmiWasMenu, 1.14, OmiWas)
+MYMOD(com.grove.menuprueba, OmiWasMenu, 1.15, OmiWas)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -854,6 +854,13 @@ DECL_HOOKv(FlowRender, void* self, int flags)
 
 // ---- Listas de ajustes con letra, barra y marco propios ----
 static bool enLista = false;
+static uintptr_t vtablaAudio = 0, vtablaIdioma = 0;
+
+static bool EsOriginal(void* self)
+{
+    uintptr_t clase = *(uintptr_t*)self;
+    return clase == vtablaAudio + 16 || clase == vtablaIdioma + 16;
+}
 
 static bool EsPalabra(const uint16_t* t, const char* p)
 {
@@ -868,51 +875,46 @@ static void Figura(int i, float x, float y, float w, float h)
     Dibujar(&s[i].textura, caja, blanco);
 }
 
+// Anota en files/coordenadas.txt donde dibuja el juego (las opciones quedan originales)
+static void Anotar(const char* linea)
+{
+    static int van = 0;
+    static char vistas[120][96];
+    if(van >= 120) return;
+    for(int i = 0; i < van; ++i) if(strncmp(vistas[i], linea, 95) == 0) return;
+    snprintf(vistas[van], 96, "%s", linea);
+    FILE* f = fopen("/storage/emulated/0/Android_unprotected/data/com.rockstargames.gtasa/files/coordenadas.txt", van == 0 ? "w" : "a");
+    ++van;
+    if(!f) return;
+    if(van == 1) fprintf(f, "pantalla %d x %d\n", pantalla->ancho, pantalla->alto);
+    fprintf(f, "%s\n", linea);
+    fclose(f);
+}
+
 DECL_HOOK(float, TextoJuego, void* self, uint16_t* texto, int alinear, int estilo, CRGBA* color, bool a1,
           float ax, float ay, float bx, float by, bool a2, int* lineas)
 {
-    if(!enLista || estado != 1 || !texto)
-        return TextoJuego(self, texto, alinear, estilo, color, a1, ax, ay, bx, by, a2, lineas);
-    float e = pantalla->alto / 1080.0f, H = (float)pantalla->alto;
-    float medio = (ay + by) / 2;
-    if(EsPalabra(texto, "on") || EsPalabra(texto, "off"))
+    if(enLista && texto)
     {
-        float t = H * 0.045f;
-        Figura(EsPalabra(texto, "on") ? 119 : 120, bx - t, medio - t / 2, t, t);
-        return 0;
+        char t[32]; int n = 0;
+        while(n < 31 && texto[n]) { t[n] = texto[n] < 128 ? (char)texto[n] : '?'; ++n; }
+        t[n] = 0;
+        char l[96];
+        snprintf(l, sizeof(l), "T '%s' al=%d est=%d a=%.1f,%.1f b=%.1f,%.1f", t, alinear, estilo, ax, ay, bx, by);
+        Anotar(l);
     }
-    float tam = ay < H * 0.16f ? 0.72f : 0.36f; // titulo o renglon
-    float ancho = Ancho(texto, tam), hueco = (bx - ax) / e;
-    if(hueco > 100 && ancho > hueco) { tam *= hueco / ancho; ancho = hueco; }
-    float x = ax / e;
-    if(alinear == 2) x = bx / e - ancho;
-    else if(alinear == 0) x = (ax + bx) / 2 / e - ancho / 2;
-    if(color) Texto(texto, x, medio / e + 50 * tam, tam, color->r, color->g, color->b);
-    else Texto(texto, x, medio / e + 50 * tam, tam, 255, 255, 255);
-    return 0;
+    return TextoJuego(self, texto, alinear, estilo, color, a1, ax, ay, bx, by, a2, lineas);
 }
 
 DECL_HOOK(float, BarraJuego, void* self, float ax, float ay, float bx, float by, float valor, bool a1, uint8_t a2, bool a3)
 {
-    if(!enLista || estado != 1) return BarraJuego(self, ax, ay, bx, by, valor, a1, a2, a3);
-    float ancho = bx - ax, alto = by - ay, medio = (ay + by) / 2;
-    float v = valor < 0 ? 0 : (valor > 1 ? 1 : valor);
-    CRGBA verde = { 74, 190, 70, 255 };
-    for(int i = 0; i < 40 && i < v * 40; ++i) // relleno en forma de cuna, como el dibujo
+    if(enLista)
     {
-        float media = alto * (0.06f + 0.34f * i / 40.0f);
-        CRect trozo = { ax + ancho * i / 40, medio - media, ax + ancho * (i + 1) / 40, medio + media };
-        DrawRect(trozo, verde);
+        char l[96];
+        snprintf(l, sizeof(l), "B a=%.1f,%.1f b=%.1f,%.1f v=%.2f", ax, ay, bx, by, valor);
+        Anotar(l);
     }
-    Figura(121, ax, medio - alto * 0.55f, ancho, alto * 1.1f);
-    return 0;
-}
-
-DECL_HOOK(float, DibujoJuego, void* self, void* textura, CRGBA* color, float ax, float ay, float bx, float by, bool a1)
-{
-    // quita el dibujo grande del personaje; los iconos de radio se quedan
-    if(enLista && estado == 1 && bx - ax > pantalla->ancho * 0.18f && by - ay > pantalla->alto * 0.5f) return 0;
-    return DibujoJuego(self, textura, color, ax, ay, bx, by, a1);
+    return BarraJuego(self, ax, ay, bx, by, valor, a1, a2, a3);
 }
 
 // ---- Otras pantallas del menu (ajustes, partidas...) ----
@@ -938,8 +940,9 @@ DECL_HOOKv(PantallaBase, void* self, int flags)
 }
 DECL_HOOKv(PantallaSeleccion, void* self, int flags)
 {
+    ultimaLista = Milis(); // sin filtro
+    if(EsOriginal(self)) { ultimoMenu = Milis(); PantallaSeleccion(self, flags); return; }
     AntesDeOtraPantalla();
-    ultimaLista = Milis();
     enLista = true;
     PantallaSeleccion(self, flags);
     enLista = false;
@@ -948,9 +951,8 @@ DECL_HOOKv(PantallaSeleccion, void* self, int flags)
 }
 DECL_HOOKv(PantallaAudio, void* self, int flags)
 {
-    AntesDeOtraPantalla();
+    ultimaLista = ultimoMenu = Milis();
     PantallaAudio(self, flags);
-    --nivel;
 }
 DECL_HOOKv(PantallaGuardados, void* self, int flags)
 {
@@ -1152,11 +1154,11 @@ extern "C" void OnModLoad()
     { uintptr_t f = aml->GetSym(juego, "_ZN11YesNoScreen6RenderEi"); if(f) { HOOK(PantallaSiNo, f); } }
     uintptr_t tx = aml->GetSym(juego, "_ZN10MenuScreen14DrawTextDirectEPt9TextAligni5CRGBAb9CVector2DS3_bPi");
     uintptr_t br = aml->GetSym(juego, "_ZN10MenuScreen10DrawSliderE9CVector2DS0_fbhb");
-    uintptr_t sp = aml->GetSym(juego, "_ZN10MenuScreen10DrawSpriteEP9RwTexture5CRGBA9CVector2DS3_b");
     if(tx) { HOOK(TextoJuego, tx); }
     if(br) { HOOK(BarraJuego, br); }
-    if(sp) { HOOK(DibujoJuego, sp); }
+    vtablaAudio = aml->GetSym(juego, "_ZTV11AudioScreen");
+    vtablaIdioma = aml->GetSym(juego, "_ZTV14LanguageScreen");
     pthread_t hilo;
     pthread_create(&hilo, nullptr, Vigilante, nullptr);
-    logger->Info("Menu Omi Was 1.14 cargado");
+    logger->Info("Menu Omi Was 1.15 cargado");
 }
