@@ -1,4 +1,4 @@
-// Menu Omi Was v1.15 (GTA SA 2.10 arm64)
+// Menu Omi Was v1.16 (GTA SA 2.10 arm64)
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 #include <stdint.h>
@@ -13,7 +13,7 @@
 #include <SLES/OpenSLES.h>
 #include <GLES2/gl2.h>
 
-MYMOD(com.grove.menuprueba, OmiWasMenu, 1.15, OmiWas)
+MYMOD(com.grove.menuprueba, OmiWasMenu, 1.16, OmiWas)
 
 struct CRect { float left, top, right, bottom; };
 struct CRGBA { uint8_t r, g, b, a; };
@@ -875,46 +875,62 @@ static void Figura(int i, float x, float y, float w, float h)
     Dibujar(&s[i].textura, caja, blanco);
 }
 
-// Anota en files/coordenadas.txt donde dibuja el juego (las opciones quedan originales)
-static void Anotar(const char* linea)
-{
-    static int van = 0;
-    static char vistas[120][96];
-    if(van >= 120) return;
-    for(int i = 0; i < van; ++i) if(strncmp(vistas[i], linea, 95) == 0) return;
-    snprintf(vistas[van], 96, "%s", linea);
-    FILE* f = fopen("/storage/emulated/0/Android_unprotected/data/com.rockstargames.gtasa/files/coordenadas.txt", van == 0 ? "w" : "a");
-    ++van;
-    if(!f) return;
-    if(van == 1) fprintf(f, "pantalla %d x %d\n", pantalla->ancho, pantalla->alto);
-    fprintf(f, "%s\n", linea);
-    fclose(f);
-}
+// El juego usa una pantalla virtual de 480 de alto, con 640 centrados a lo ancho
+static float EscalaVirtual() { return pantalla->alto / 480.0f; }
+static float XReal(float x) { float S = EscalaVirtual(); return (x + (pantalla->ancho / S - 640.0f) / 2) * S; }
+static float YReal(float y) { return y * EscalaVirtual(); }
 
+// En el texto, a es la esquina y b es el TAMANO de la caja
 DECL_HOOK(float, TextoJuego, void* self, uint16_t* texto, int alinear, int estilo, CRGBA* color, bool a1,
           float ax, float ay, float bx, float by, bool a2, int* lineas)
 {
-    if(enLista && texto)
+    if(!enLista || estado != 1 || !texto || EsPalabra(texto, "back"))
+        return TextoJuego(self, texto, alinear, estilo, color, a1, ax, ay, bx, by, a2, lineas);
+    float e = pantalla->alto / 1080.0f, S = EscalaVirtual();
+    float izquierda = XReal(ax), derecha = XReal(ax + bx), medio = YReal(ay + by / 2);
+    if(EsPalabra(texto, "on") || EsPalabra(texto, "off"))
     {
-        char t[32]; int n = 0;
-        while(n < 31 && texto[n]) { t[n] = texto[n] < 128 ? (char)texto[n] : '?'; ++n; }
-        t[n] = 0;
-        char l[96];
-        snprintf(l, sizeof(l), "T '%s' al=%d est=%d a=%.1f,%.1f b=%.1f,%.1f", t, alinear, estilo, ax, ay, bx, by);
-        Anotar(l);
+        float t = 20 * S;
+        Figura(EsPalabra(texto, "on") ? 119 : 120, derecha - t, medio - t / 2, t, t);
+        return 0;
     }
-    return TextoJuego(self, texto, alinear, estilo, color, a1, ax, ay, bx, by, a2, lineas);
+    uint8_t r = color ? color->r : 255, g = color ? color->g : 255, b = color ? color->b : 255;
+    float tam = by > 30 ? 0.65f : 0.36f; // titulo o renglon
+    float ancho = Ancho(texto, tam), hueco = bx * S / e;
+    if(estilo == 1) // numero de una barra: se pone a su derecha
+    {
+        tam = 0.3f;
+        Texto(texto, derecha / e + 30, medio / e + 50 * tam, tam, 255, 255, 255); // blanco para que se lea
+        return 0;
+    }
+    if(alinear == 2) hueco = 420; // los valores pueden crecer hacia la izquierda
+    else if(by <= 30 && bx < 300) hueco = 500;
+    if(ancho > hueco) { tam *= hueco / ancho; ancho = hueco; }
+    float x = izquierda / e;
+    if(alinear == 2) x = derecha / e - ancho;
+    Texto(texto, x, medio / e + 50 * tam, tam, r, g, b);
+    return 0;
 }
 
+// En la barra, a y b son las dos esquinas
 DECL_HOOK(float, BarraJuego, void* self, float ax, float ay, float bx, float by, float valor, bool a1, uint8_t a2, bool a3)
 {
-    if(enLista)
+    if(!enLista || estado != 1) return BarraJuego(self, ax, ay, bx, by, valor, a1, a2, a3);
+    float x1 = XReal(ax), x2 = XReal(bx), alto = YReal(by) - YReal(ay), medio = (YReal(ay) + YReal(by)) / 2;
+    float v = valor < 0 ? 0 : (valor > 1 ? 1 : valor);
+    CRGBA verde = { 74, 190, 70, 255 };
+    for(int i = 0; i < 40 && i < v * 40; ++i)
     {
-        char l[96];
-        snprintf(l, sizeof(l), "B a=%.1f,%.1f b=%.1f,%.1f v=%.2f", ax, ay, bx, by, valor);
-        Anotar(l);
+        float media = alto * (0.08f + 0.36f * i / 40.0f);
+        CRect trozo = { x1 + (x2 - x1) * i / 40, medio - media, x1 + (x2 - x1) * (i + 1) / 40, medio + media };
+        DrawRect(trozo, verde);
     }
-    return BarraJuego(self, ax, ay, bx, by, valor, a1, a2, a3);
+    Figura(121, x1, medio - alto * 0.65f, x2 - x1, alto * 1.3f);
+    CRGBA blanco = { 255, 255, 255, 255 };
+    float px = x1 + (x2 - x1) * v; // marca donde esta el valor
+    CRect marca = { px - alto * 0.12f, medio - alto * 0.6f, px + alto * 0.12f, medio + alto * 0.6f };
+    DrawRect(marca, blanco);
+    return 0;
 }
 
 // ---- Otras pantallas del menu (ajustes, partidas...) ----
@@ -946,7 +962,13 @@ DECL_HOOKv(PantallaSeleccion, void* self, int flags)
     enLista = true;
     PantallaSeleccion(self, flags);
     enLista = false;
-    if(estado == 1) Poner(118, 0, 255); // tu marco
+    if(estado == 1)
+    {
+        // un poco mas alto que la pantalla, para no pisar el titulo ni la ultima opcion
+        CRect marco = { 0, -0.06f * pantalla->alto, (float)pantalla->ancho, 1.04f * pantalla->alto };
+        CRGBA blanco = { 255, 255, 255, 255 };
+        Dibujar(&s[118].textura, marco, blanco);
+    }
     --nivel;
 }
 DECL_HOOKv(PantallaAudio, void* self, int flags)
@@ -1160,5 +1182,5 @@ extern "C" void OnModLoad()
     vtablaIdioma = aml->GetSym(juego, "_ZTV14LanguageScreen");
     pthread_t hilo;
     pthread_create(&hilo, nullptr, Vigilante, nullptr);
-    logger->Info("Menu Omi Was 1.15 cargado");
+    logger->Info("Menu Omi Was 1.16 cargado");
 }
